@@ -5,6 +5,47 @@ All notable changes to Astra will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Sound type checking: if `astra check` passes, the program cannot hit a runtime
+type mismatch on the paths the checker types. See
+[ADR-009](docs/adr/ADR-009-sound-type-checking.md).
+
+### Changed (stricter checking — may reject programs v1.0 accepted)
+
+- Every built-in function and method has a real signature mirroring the
+  interpreter; unknown methods are E1017, unknown fields E1006, unknown types E1012.
+- `to_int`/`to_float` on `Text` are typed `Option[...]`; `read_file`,
+  `Fs.read`, `http_get`, `Net.get` are typed `Result[Text, Text]`.
+- Function bodies and `return` values are checked against the declared return
+  type; arity is always checked; record literals must have exactly the declared
+  fields.
+- Pattern, for-loop and lambda bindings are typed; generic functions are
+  instantiated per call.
+- `Int`/`Float` ordering comparisons and `==` between unrelated types are errors
+  (they crash or are always false at runtime).
+- Reassigning a binding not declared `let mut` is E1018.
+- `print`/`println` require the `Console` effect.
+- `astra run` refuses to run programs that fail type checking (`--unchecked`
+  to override); `astra test` reports tests in ill-typed files as failed.
+- Unresolvable imports are E0011 instead of being ignored.
+
+### Fixed
+
+- `std.collections.frequencies`, `std.collections.chunks`, `std.iter.reduce`,
+  `std.json.parse_int`, `std.io.read_file`, `std.json.parse` (found by the new checker).
+- `astra check` cache replayed stale results after a toolchain upgrade or a change
+  in an imported module.
+- `astra fmt` printed `0.0` as `0`.
+- Trait methods implemented for enums and record type aliases now dispatch at runtime.
+- Diagnostics inside `${...}` now point at the string literal.
+- Imports resolve from the file's ancestor directories and `<project>/src`
+  (same rules for `check` and `run`); the stdlib is embedded in the binary.
+
+### Added
+
+- Error codes E1017 (unknown method) and E1018 (assignment to immutable binding).
+
 ## [1.0.0] - 2026-03-05
 
 Astra v1.0 — the first stable release, ready for real projects.

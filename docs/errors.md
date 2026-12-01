@@ -262,6 +262,46 @@ fn main() -> Unit {
 
 ---
 
+### E1017: Unknown method
+
+**Message**: `No method '{method}' on '{type}'`
+
+**Explanation**: The method does not exist for the receiver's type. The checker knows
+every built-in method of `List`, `Text`, `Map`, `Set`, `Option`, `Result` and tuples
+(mirroring the interpreter exactly), the operations of built-in and user-defined
+effects, and methods provided by `impl` blocks. Calling anything else would fail at
+runtime with E4006.
+
+**Example**:
+```astra
+fn main() -> Unit {
+  let n = "hello".length()  # Error: no method `length` on `Text` (did you mean `len`?)
+}
+```
+
+**Fix**: Use the suggested method, or provide it with an `impl Trait for Type` block.
+
+---
+
+### E1018: Assignment to an immutable binding
+
+**Message**: `Cannot assign twice to immutable binding '{name}'`
+
+**Explanation**: Bindings are immutable by default. Only bindings declared with
+`let mut` may be reassigned.
+
+**Example**:
+```astra
+fn main() -> Unit {
+  let count = 0
+  count = count + 1  # Error: `count` is not mutable
+}
+```
+
+**Fix**: Declare it with `let mut count = 0`.
+
+---
+
 ## Effect Errors (E2xxx)
 
 ### E2001: Effect not declared

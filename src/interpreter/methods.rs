@@ -1228,10 +1228,37 @@ impl Interpreter {
             None
         };
 
+        // Enum values dispatch on their enum's name; records dispatch on a
+        // record type alias whose fields match exactly.
+        let enum_name = variant_type.and_then(|v| self.variant_enums.get(v).cloned());
+        let record_fields: Option<Vec<&String>> = match receiver {
+            Value::Record(fields) => {
+                let mut names: Vec<&String> = fields.keys().collect();
+                names.sort();
+                Some(names)
+            }
+            _ => None,
+        };
+        let alias_matches = |target: &str| -> bool {
+            let (Some(fields), Some(def)) = (&record_fields, self.type_defs.get(target)) else {
+                return false;
+            };
+            match &def.value {
+                crate::parser::ast::TypeExpr::Record { fields: decl, .. } => {
+                    let mut names: Vec<&String> = decl.iter().map(|f| &f.name).collect();
+                    names.sort();
+                    names == *fields
+                }
+                _ => false,
+            }
+        };
+
         // Search trait impls for a matching method
         for imp in &self.trait_impls.clone() {
             let matches = imp.target_type_name == type_name
-                || variant_type.is_some_and(|v| imp.target_type_name == v);
+                || variant_type.is_some_and(|v| imp.target_type_name == v)
+                || enum_name.as_deref() == Some(imp.target_type_name.as_str())
+                || alias_matches(&imp.target_type_name);
 
             if matches {
                 if let Some(closure) = imp.methods.get(method) {

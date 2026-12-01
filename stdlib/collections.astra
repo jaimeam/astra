@@ -18,23 +18,20 @@ public fn group_by_even(items: List[Int]) -> (List[Int], List[Int])
 ## Returns a map from each value to its count.
 public fn frequencies(items: List[Int]) -> Map[Int, Int]
 {
-  let result = Map.new()
+  let mut result = Map.new()
   for item in items {
-    let count = result.get(item)
-    if count == 0 {
-      result.set(item, 1)
-    } else {
-      result.set(item, count + 1)
-    }
+    let count = result.get(item).unwrap_or(0)
+    result = result.set(item, count + 1)
   }
+  result
 }
 
 ## Splits a list into sublists of the given size.
 ## The last chunk may be smaller if the list length is not evenly divisible.
 public fn chunks(items: List[Int], size: Int) -> List[List[Int]]
 {
-  let result = []
-  let i = 0
+  let mut result = []
+  let mut i = 0
   while i < items.len() {
     let chunk = items.slice(i, i + size)
     result = result + [chunk]

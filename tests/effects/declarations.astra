@@ -16,11 +16,11 @@ fn with_console() -> Unit effects(Console) {
   print("hello")
 }
 
-fn with_fs() -> Text effects(Fs) {
+fn with_fs() -> Result[Text, Text] effects(Fs) {
   read_file("path.txt")
 }
 
-fn with_net() -> Text effects(Net) {
+fn with_net() -> Result[Text, Text] effects(Net) {
   http_get("https://example.com")
 }
 
@@ -32,7 +32,7 @@ fn with_rand() -> Int effects(Rand) {
   random_int(1, 100)
 }
 
-fn with_env() -> Text effects(Env) {
+fn with_env() -> Option[Text] effects(Env) {
   get_env("PATH")
 }
 
@@ -48,8 +48,8 @@ fn net_and_console() -> Unit effects(Net, Console) {
 }
 
 fn all_io_effects() -> Unit effects(Console, Fs, Net, Env) {
-  let path = get_env("DATA_PATH")
-  let content = read_file(path)
+  let path = get_env("DATA_PATH").unwrap_or("data.json")
+  let content = read_file(path).unwrap_or("")
   let response = http_post("https://api.example.com", content)
   print(response)
 }
@@ -104,14 +104,12 @@ fn logged_divide(a: Int, b: Int) -> Int
   requires b != 0
   ensures result == a / b
 {
-  print("dividing " + int_to_text(a) + " by " + int_to_text(b))
+  print("dividing " + to_text(a) + " by " + to_text(b))
   a / b
 }
 
-# Effect handlers (capability injection pattern)
-fn with_custom_handler(console: ConsoleCapability) -> Unit {
-  console.print("custom handler")
-}
+# Effect handlers are injected in tests with `using effects(...)`; there is
+# no first-class capability type to pass around as a value.
 
 # Effect-polymorphic functions
 fn map_with_effect[T, U, E](
@@ -131,7 +129,7 @@ fn apply_effectful[T, U](
 
 fn use_apply_effectful() -> Int effects(Console) {
   apply_effectful(42, fn(x) {
-    print("processing " + int_to_text(x))
+    print("processing " + to_text(x))
     x * 2
   })
 }

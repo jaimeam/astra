@@ -77,6 +77,10 @@ pub enum Command {
         /// File to run
         file: PathBuf,
 
+        /// Run even if the program fails type checking (not recommended)
+        #[arg(long)]
+        unchecked: bool,
+
         /// Arguments to pass to the program
         #[arg(trailing_var_arg = true)]
         args: Vec<String>,
@@ -219,7 +223,14 @@ impl Cli {
                     run_test(filter.as_deref(), seed, cli.json)?;
                 }
             }
-            Command::Run { file, args } => {
+            Command::Run {
+                file,
+                args,
+                unchecked,
+            } => {
+                if !unchecked {
+                    verify_program(&file)?;
+                }
                 run_program(&file, &args)?;
             }
             Command::Repl => {
@@ -412,10 +423,25 @@ fn run_check(
         }
     }
 
+    // Any change to any checked file invalidates every entry: files are
+    // type-checked against each other's signatures.
+    let fingerprint = cache::toolchain_fingerprint();
+    let mut project_hasher = Vec::new();
     for file_path in &astra_files {
         let source = std::fs::read_to_string(file_path)
             .map_err(|e| format!("Failed to read {:?}: {}", file_path, e))?;
-        let content_hash = cache::hash_content(&source);
+        project_hasher.push((
+            file_path.to_string_lossy().to_string(),
+            cache::hash_content(&source),
+        ));
+    }
+    project_hasher.sort();
+    let project_hash = cache::hash_content(&format!("{:?}", project_hasher));
+
+    for file_path in &astra_files {
+        let source = std::fs::read_to_string(file_path)
+            .map_err(|e| format!("Failed to read {:?}: {}", file_path, e))?;
+        let content_hash = cache::check_key(&source, project_hash, fingerprint);
 
         // Try cache lookup
         if !no_cache {
@@ -739,6 +765,53 @@ fn run_test(
             }
         };
 
+        // A file that fails type checking does not get its tests run: a
+        // passing test on ill-typed code would be misleading.
+        let has_tests = module
+            .items
+            .iter()
+            .any(|i| matches!(i, Item::Test(_) | Item::Property(_)));
+        if has_tests {
+            let type_errors = program_type_errors(&path);
+            if !type_errors.is_empty() {
+                let reason = format!(
+                    "{} type error(s) in {} or its imports; run `astra check`",
+                    type_errors.len(),
+                    path.display()
+                );
+                if !json {
+                    for e in &type_errors {
+                        eprintln!("{}", e);
+                    }
+                }
+                for item in &module.items {
+                    let name = match item {
+                        Item::Test(t) => &t.name,
+                        Item::Property(p) => &p.name,
+                        _ => continue,
+                    };
+                    if let Some(f) = filter {
+                        if !name.contains(f) {
+                            continue;
+                        }
+                    }
+                    total_tests += 1;
+                    failed += 1;
+                    if json {
+                        json_results.push(format!(
+                            "{{\"name\":{},\"file\":{},\"status\":\"fail\",\"error\":{}}}",
+                            json_escape(name),
+                            json_escape(&path.display().to_string()),
+                            json_escape(&reason)
+                        ));
+                    } else {
+                        eprintln!("  FAIL: {} - {}", name, reason);
+                    }
+                }
+                continue;
+            }
+        }
+
         // Find and run all test blocks
         for item in &module.items {
             if let Item::Test(test) = item {
@@ -905,72 +978,77 @@ fn json_escape(s: &str) -> String {
     format!("\"{}\"", escaped)
 }
 
-/// Configure standard search paths for module resolution.
-///
-/// Adds the following search paths in order:
-/// 1. The given base directory (usually the source file's parent)
-/// 2. The current working directory
-/// 3. The executable's directory (for finding stdlib relative to the binary)
-///
+/// Directories searched when resolving `import a.b`, in priority order:
+/// the file's directory and each ancestor up to the project root (the
+/// nearest directory with `astra.toml`), the project's `src/` directory,
+/// the working directory and its project root, and the executable's
+/// directory. The type checker and the interpreter use the same list so
+/// that `check` and `run` resolve imports identically.
+pub(crate) fn module_search_dirs(base_dir: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+    fn project_root_of(start: &std::path::Path) -> Option<std::path::PathBuf> {
+        let mut dir = Some(start);
+        while let Some(d) = dir {
+            if d.join("astra.toml").exists() {
+                return Some(d.to_path_buf());
+            }
+            dir = d.parent();
+        }
+        None
+    }
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    let push = |p: std::path::PathBuf, dirs: &mut Vec<std::path::PathBuf>| {
+        if !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+    if let Some(base) = base_dir {
+        let base = if base.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            base
+        };
+        let abs = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+        push(abs.clone(), &mut dirs);
+        if let Some(root) = project_root_of(&abs) {
+            let mut dir = abs.parent();
+            while let Some(d) = dir {
+                if !d.starts_with(&root) {
+                    break;
+                }
+                push(d.to_path_buf(), &mut dirs);
+                dir = d.parent();
+            }
+            push(root.join("src"), &mut dirs);
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        push(cwd.clone(), &mut dirs);
+        if let Some(root) = project_root_of(&cwd) {
+            push(root.clone(), &mut dirs);
+            push(root.join("src"), &mut dirs);
+        }
+    }
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            push(exe_dir.to_path_buf(), &mut dirs);
+        }
+    }
+    dirs
+}
+
 /// B1: Configure search paths for the type checker
 fn configure_checker_search_paths(
     checker: &mut crate::typechecker::TypeChecker,
     base_dir: Option<&std::path::Path>,
 ) {
-    if let Some(base) = base_dir {
-        checker.add_search_path(base.to_path_buf());
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        checker.add_search_path(cwd.clone());
-        let mut dir = cwd.as_path();
-        loop {
-            if dir.join("astra.toml").exists() {
-                checker.add_search_path(dir.to_path_buf());
-                break;
-            }
-            match dir.parent() {
-                Some(parent) => dir = parent,
-                None => break,
-            }
-        }
-    }
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            checker.add_search_path(exe_dir.to_path_buf());
-        }
+    for dir in module_search_dirs(base_dir) {
+        checker.add_search_path(dir);
     }
 }
 
 fn configure_search_paths(interpreter: &mut Interpreter, base_dir: Option<&std::path::Path>) {
-    // Add the base directory first (usually the source file's parent)
-    if let Some(base) = base_dir {
-        interpreter.add_search_path(base.to_path_buf());
-    }
-
-    // Add the current working directory
-    if let Ok(cwd) = std::env::current_dir() {
-        interpreter.add_search_path(cwd.clone());
-
-        // Also check for astra.toml to find the project root
-        // Walk up from cwd to find it
-        let mut dir = cwd.as_path();
-        loop {
-            if dir.join("astra.toml").exists() {
-                interpreter.add_search_path(dir.to_path_buf());
-                break;
-            }
-            match dir.parent() {
-                Some(parent) => dir = parent,
-                None => break,
-            }
-        }
-    }
-
-    // Add the executable's directory as a search path
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            interpreter.add_search_path(exe_dir.to_path_buf());
-        }
+    for dir in module_search_dirs(base_dir) {
+        interpreter.add_search_path(dir);
     }
 }
 
@@ -1105,6 +1183,73 @@ fn extract_call_int_arg(expr: &crate::parser::ast::Expr, expected_fn: &str) -> O
         }
     }
     None
+}
+
+/// Type-check `entry` and every local module it (transitively) imports.
+/// Returns the rendered error diagnostics, grouped by file.
+pub(crate) fn program_type_errors(entry: &std::path::Path) -> Vec<String> {
+    use crate::parser::ast::Item;
+    let mut rendered = Vec::new();
+    let mut queue = vec![entry.to_path_buf()];
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    while let Some(path) = queue.pop() {
+        let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if !seen.insert(canon) {
+            continue;
+        }
+        let Ok(source) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let source_file = SourceFile::new(path.clone(), source.clone());
+        let lexer = Lexer::new(&source_file);
+        let mut parser = AstraParser::new(lexer, source_file.clone());
+        let module = match parser.parse_module() {
+            Ok(m) => m,
+            Err(e) => {
+                rendered.push(e.format_text(&source));
+                continue;
+            }
+        };
+        let mut checker = crate::typechecker::TypeChecker::new();
+        configure_checker_search_paths(&mut checker, path.parent());
+        let _ = checker.check_module(&module);
+        for d in checker.diagnostics().diagnostics() {
+            if d.is_error() {
+                rendered.push(d.to_human_readable(&source));
+            }
+        }
+        // Follow local (non-std) imports.
+        let dirs = module_search_dirs(path.parent());
+        for item in &module.items {
+            if let Item::Import(import) = item {
+                let segs = &import.path.segments;
+                if segs.first().map(|s| s.as_str()) == Some("std") {
+                    continue;
+                }
+                let rel = segs.join("/") + ".astra";
+                if let Some(found) = dirs.iter().map(|d| d.join(&rel)).find(|p| p.exists()) {
+                    queue.push(found);
+                }
+            }
+        }
+    }
+    rendered
+}
+
+/// Refuse to run a program that fails type checking.
+fn verify_program(entry: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let errors = program_type_errors(entry);
+    if errors.is_empty() {
+        return Ok(());
+    }
+    for e in &errors {
+        eprintln!("{}", e);
+    }
+    Err(format!(
+        "refusing to run: {} type error(s) found (see above). Fix them, or pass --unchecked to run anyway.",
+        errors.len()
+    )
+    .into())
 }
 
 fn run_program(file: &PathBuf, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
@@ -1441,7 +1586,7 @@ fn run_explain(code: &str) -> Result<(), Box<dyn std::error::Error>> {
             eprintln!();
             eprintln!("Valid error codes:");
             eprintln!("  E0xxx  Syntax/parsing errors (E0001-E0011)");
-            eprintln!("  E1xxx  Type errors (E1001-E1016)");
+            eprintln!("  E1xxx  Type errors (E1001-E1018)");
             eprintln!("  E2xxx  Effect errors (E2001-E2007)");
             eprintln!("  E3xxx  Contract violations (E3001-E3005)");
             eprintln!("  E4xxx  Runtime errors (E4001-E4008)");
@@ -1740,6 +1885,35 @@ Example:
 
 Fix: Use a type that implements the required trait, or add an
 `impl TraitName for YourType` block.
+"#
+        }
+
+        "E1017" => {
+            r#"E1017: Unknown method
+
+A method is called that does not exist for the receiver's type. The type
+checker knows every built-in method of List, Text, Map, Set, Option,
+Result and Tuple, plus the methods of `impl` blocks; anything else would
+fail at runtime with E4006.
+
+Example:
+  let n = "hello".length()   # Text has `len`, not `length`
+
+Fix: Use the method suggested in the diagnostic, or add the method with
+an `impl Trait for Type` block.
+"#
+        }
+        "E1018" => {
+            r#"E1018: Assignment to an immutable binding
+
+Bindings are immutable unless declared with `let mut`.
+
+Example:
+  let count = 0
+  count = count + 1   # count was declared without `mut`
+
+Fix: Declare the binding with `let mut count = 0`, or bind a new name
+instead of reassigning.
 "#
         }
 

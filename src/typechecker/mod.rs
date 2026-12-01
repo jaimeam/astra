@@ -5,7 +5,19 @@
 
 use crate::diagnostics::{Diagnostic, DiagnosticBag, Edit, Note, Span, Suggestion};
 use crate::parser::ast::*;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+
+mod access;
+mod builtin_calls;
+mod builtins;
+mod calls;
+mod expr;
+mod items;
+mod methods;
+mod operators;
+mod patterns;
+mod reporting;
 
 /// Format a Type as a human-readable string for suggestions.
 fn format_type(ty: &Type) -> String {
@@ -52,13 +64,13 @@ fn format_type(ty: &Type) -> String {
             }
         }
         Type::TypeParam(name) => name.clone(),
-        Type::Var(id) => format!("?{}", id.0),
+        Type::Var(_) => "_".to_string(),
         Type::Unknown => "Unknown".to_string(),
     }
 }
 
 /// Get the span of a TypeExpr.
-fn type_expr_span(ty: &TypeExpr) -> Span {
+pub(crate) fn type_expr_span(ty: &TypeExpr) -> Span {
     match ty {
         TypeExpr::Named { span, .. }
         | TypeExpr::Record { span, .. }
@@ -100,6 +112,18 @@ fn edit_distance(a: &str, b: &str) -> usize {
         }
     }
     dp[m][n]
+}
+
+/// Find the closest candidate to `name` within a small edit distance.
+pub(crate) fn closest_name<'a>(name: &str, candidates: &[&'a str]) -> Option<&'a str> {
+    let max_distance = 3.min(name.len().div_ceil(2)).max(1);
+    candidates
+        .iter()
+        .filter(|c| **c != name)
+        .map(|c| (*c, edit_distance(name, c)))
+        .filter(|(_, d)| *d <= max_distance)
+        .min_by_key(|(_, d)| *d)
+        .map(|(c, _)| c)
 }
 
 /// Find the most similar name in the environment to the given unknown name.
@@ -193,6 +217,18 @@ pub enum Type {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TypeVarId(pub u32);
 
+impl Type {
+    /// `Map[K, V]`
+    pub fn map(k: Type, v: Type) -> Type {
+        Type::Named("Map".to_string(), vec![k, v])
+    }
+
+    /// `Set[T]`
+    pub fn set(t: Type) -> Type {
+        Type::Named("Set".to_string(), vec![t])
+    }
+}
+
 // =============================================================================
 // v1.1: Hindley-Milner type inference with constraint-based unification
 // =============================================================================
@@ -280,23 +316,14 @@ impl Substitution {
         let a = self.resolve(a);
         let b = self.resolve(b);
 
-        // Unknown matches anything (error recovery)
-        if a == Type::Unknown || b == Type::Unknown {
-            return true;
-        }
-
-        // TypeParam matches anything (generic parameter)
-        if matches!(&a, Type::TypeParam(_)) || matches!(&b, Type::TypeParam(_)) {
-            return true;
-        }
-
-        // Json is compatible with any JSON-representable type
-        if a == Type::Json || b == Type::Json {
-            return true;
-        }
-
         // Same type — trivially unifies
         if a == b {
+            return true;
+        }
+
+        // Unknown matches anything. It is only produced after an error has
+        // already been reported, so this never hides a real mismatch.
+        if a == Type::Unknown || b == Type::Unknown {
             return true;
         }
 
@@ -316,7 +343,13 @@ impl Substitution {
             return false;
         }
 
-        // Structural unification
+        // Json is the explicit dynamic type: compatible with anything.
+        if a == Type::Json || b == Type::Json {
+            return true;
+        }
+
+        // Structural unification. Type parameters are rigid: inside a generic
+        // body `T` only unifies with itself (or a type variable).
         match (&a, &b) {
             (Type::Option(a_inner), Type::Option(b_inner)) => self.unify(a_inner, b_inner),
             (Type::Result(a_ok, a_err), Type::Result(b_ok, b_err)) => {
@@ -459,6 +492,8 @@ pub struct TypeEnv {
     fn_defs: HashMap<String, FnDef>,
     /// Trait definitions
     trait_defs: HashMap<String, TraitDef>,
+    /// Names bound with `let mut` in this scope
+    mutables: HashSet<String>,
     /// Parent environment
     parent: Option<Box<TypeEnv>>,
 }
@@ -477,6 +512,7 @@ impl TypeEnv {
             enum_defs: HashMap::new(),
             fn_defs: HashMap::new(),
             trait_defs: HashMap::new(),
+            mutables: HashSet::new(),
             parent: Some(Box::new(self.clone())),
         }
     }
@@ -484,6 +520,24 @@ impl TypeEnv {
     /// Define a variable's type
     pub fn define(&mut self, name: String, ty: Type) {
         self.bindings.insert(name, ty);
+    }
+
+    /// Define a variable, recording whether it may be reassigned.
+    pub fn define_var(&mut self, name: String, ty: Type, mutable: bool) {
+        if mutable {
+            self.mutables.insert(name.clone());
+        } else {
+            self.mutables.remove(&name);
+        }
+        self.bindings.insert(name, ty);
+    }
+
+    /// Whether `name` is a mutable binding (`None` if it is not a variable).
+    pub fn is_mutable(&self, name: &str) -> Option<bool> {
+        if self.bindings.contains_key(name) {
+            return Some(self.mutables.contains(name));
+        }
+        self.parent.as_ref().and_then(|p| p.is_mutable(name))
     }
 
     /// Look up a variable's type
@@ -564,6 +618,7 @@ enum MatchTypeKind {
 const KNOWN_STDLIB_MODULES: &[&str] = &[
     "collections",
     "core",
+    "datetime",
     "error",
     "io",
     "iter",
@@ -571,6 +626,7 @@ const KNOWN_STDLIB_MODULES: &[&str] = &[
     "list",
     "math",
     "option",
+    "path",
     "prelude",
     "regex",
     "result",
@@ -601,6 +657,32 @@ pub struct TypeChecker {
     resolved_modules: HashSet<String>,
     /// v1.1: Substitution for HM type inference unification
     subst: Substitution,
+    /// Return type of the enclosing function/lambda (innermost last)
+    return_stack: Vec<Type>,
+    /// Functions (and enum constructors) with type parameters; instantiated
+    /// with fresh type variables at each use.
+    generic_fns: HashSet<String>,
+    /// Trait implementations with their resolved target types
+    impls: Vec<ImplInfo>,
+    /// Operations of user-defined effects
+    effect_ops: HashMap<String, Vec<TraitMethod>>,
+    /// Type that `Self` refers to (inside impl blocks)
+    self_type: Option<Type>,
+    /// Unknown type names found while resolving annotations
+    unknown_types: RefCell<Vec<(String, Span)>>,
+    /// Aliases currently being expanded (guards recursive type aliases)
+    alias_stack: RefCell<Vec<String>>,
+    /// Whole-module imports: (display name, span, names they bring in)
+    module_imports: Vec<(String, Span, Vec<String>)>,
+    /// Unknown-type diagnostics already emitted (deduplication)
+    reported_unknown_types: HashSet<String>,
+}
+
+/// A trait implementation known to the checker.
+#[derive(Debug, Clone)]
+pub(crate) struct ImplInfo {
+    pub target: Type,
+    pub methods: Vec<FnDef>,
 }
 
 impl TypeChecker {
@@ -618,7 +700,44 @@ impl TypeChecker {
             search_paths: Vec::new(),
             resolved_modules: HashSet::new(),
             subst: Substitution::new(),
+            return_stack: Vec::new(),
+            generic_fns: HashSet::new(),
+            impls: Vec::new(),
+            effect_ops: HashMap::new(),
+            self_type: None,
+            unknown_types: RefCell::new(Vec::new()),
+            alias_stack: RefCell::new(Vec::new()),
+            reported_unknown_types: HashSet::new(),
+            module_imports: Vec::new(),
         }
+    }
+
+    /// A fresh type variable.
+    pub(crate) fn fresh(&mut self) -> Type {
+        self.subst.fresh_var()
+    }
+
+    /// Expand a `Named` type that refers to a type alias (only produced for
+    /// recursive aliases, which are resolved lazily).
+    pub(crate) fn expand_alias(&self, ty: &Type) -> Type {
+        if let Type::Named(name, args) = ty {
+            if let Some(def) = self.env.lookup_type(name).cloned() {
+                if self.alias_stack.borrow().contains(name) {
+                    return ty.clone();
+                }
+                self.alias_stack.borrow_mut().push(name.clone());
+                let resolved = self.resolve_type_expr(&def.value);
+                self.alias_stack.borrow_mut().pop();
+                let mapping: HashMap<String, Type> = def
+                    .type_params
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                return self.substitute_type_params(&resolved, &mapping);
+            }
+        }
+        ty.clone()
     }
 
     /// B1: Add a search path for module resolution
@@ -664,129 +783,6 @@ impl TypeChecker {
             }
         }
         None
-    }
-
-    /// B1: Resolve an import — parse the imported module and extract type information
-    fn resolve_import_types(&mut self, import: &ImportDecl) {
-        let segments = &import.path.segments;
-        let module_key = segments.join(".");
-
-        // Prevent circular resolution
-        if self.resolved_modules.contains(&module_key) {
-            return;
-        }
-        self.resolved_modules.insert(module_key);
-
-        let file_path = match self.resolve_module_path(segments) {
-            Some(p) => p,
-            None => return, // Can't resolve — will use Unknown types
-        };
-
-        let source = match std::fs::read_to_string(&file_path) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-
-        let source_file = crate::parser::span::SourceFile::new(file_path.clone(), source.clone());
-        let lexer = crate::parser::lexer::Lexer::new(&source_file);
-        let mut parser = crate::parser::parser::Parser::new(lexer, source_file.clone());
-        let module = match parser.parse_module() {
-            Ok(m) => m,
-            Err(_) => return,
-        };
-
-        // Extract type information from the module's items
-        let filter = match &import.kind {
-            ImportKind::Items(names) => Some(names.clone()),
-            _ => None,
-        };
-
-        for item in &module.items {
-            match item {
-                Item::FnDef(fn_def) => {
-                    // Only register if it matches the import filter
-                    if let Some(ref names) = filter {
-                        if !names.contains(&fn_def.name) {
-                            continue;
-                        }
-                    }
-                    // Build function type from signature
-                    let param_types: Vec<Type> = fn_def
-                        .params
-                        .iter()
-                        .map(|p| self.resolve_type_expr(&p.ty))
-                        .collect();
-                    let ret_type = fn_def
-                        .return_type
-                        .as_ref()
-                        .map(|t| self.resolve_type_expr(t))
-                        .unwrap_or(Type::Unit);
-                    let effects: Vec<String> =
-                        fn_def.effects.iter().map(|e| e.to_string()).collect();
-                    let fn_type = Type::Function {
-                        params: param_types,
-                        ret: Box::new(ret_type),
-                        effects,
-                    };
-                    self.env.define(fn_def.name.clone(), fn_type);
-                }
-                Item::TypeDef(def) => {
-                    if let Some(ref names) = filter {
-                        if !names.contains(&def.name) {
-                            continue;
-                        }
-                    }
-                    self.env.register_type(def.clone());
-                }
-                Item::EnumDef(def) => {
-                    if let Some(ref names) = filter {
-                        if !names.contains(&def.name) {
-                            // Check if any variant name matches
-                            let has_variant = def.variants.iter().any(|v| names.contains(&v.name));
-                            if !has_variant {
-                                continue;
-                            }
-                        }
-                    }
-                    self.env.register_enum(def.clone());
-                    let enum_type = Type::Named(def.name.clone(), vec![]);
-                    for variant in &def.variants {
-                        if let Some(ref names) = filter {
-                            if !names.contains(&variant.name) && !names.contains(&def.name) {
-                                continue;
-                            }
-                        }
-                        if variant.fields.is_empty() {
-                            self.env.define(variant.name.clone(), enum_type.clone());
-                        } else {
-                            let param_types: Vec<Type> = variant
-                                .fields
-                                .iter()
-                                .map(|f| self.resolve_type_expr(&f.ty))
-                                .collect();
-                            self.env.define(
-                                variant.name.clone(),
-                                Type::Function {
-                                    params: param_types,
-                                    ret: Box::new(enum_type.clone()),
-                                    effects: vec![],
-                                },
-                            );
-                        }
-                    }
-                }
-                Item::TraitDef(def) => {
-                    if let Some(ref names) = filter {
-                        if !names.contains(&def.name) {
-                            continue;
-                        }
-                    }
-                    self.env
-                        .define(def.name.clone(), Type::Named(def.name.clone(), vec![]));
-                }
-                _ => {}
-            }
-        }
     }
 
     /// Push a new lint scope
@@ -895,37 +891,6 @@ impl TypeChecker {
         }
     }
 
-    /// E8: Register all variables from a pattern into the environment
-    fn register_pattern_vars(&mut self, pattern: &Pattern, env: &mut TypeEnv, ty: Type) {
-        match pattern {
-            Pattern::Ident { name, span, .. } => {
-                env.define(name.clone(), ty);
-                self.lint_define_var(name, span);
-            }
-            Pattern::Tuple { elements, .. } => {
-                for elem in elements {
-                    self.register_pattern_vars(elem, env, Type::Unknown);
-                }
-            }
-            Pattern::Record { fields, .. } => {
-                for (name, pat) in fields {
-                    let _ = name; // field name
-                    self.register_pattern_vars(pat, env, Type::Unknown);
-                }
-            }
-            Pattern::Variant { fields, .. } => {
-                for field in fields {
-                    self.register_pattern_vars(field, env, Type::Unknown);
-                }
-            }
-            Pattern::Wildcard { .. }
-            | Pattern::IntLit { .. }
-            | Pattern::FloatLit { .. }
-            | Pattern::BoolLit { .. }
-            | Pattern::TextLit { .. } => {}
-        }
-    }
-
     /// Mark a variable as used across all lint scopes (innermost first)
     fn lint_use_var(&mut self, name: &str) {
         for scope in self.lint_scopes.iter_mut().rev() {
@@ -941,1094 +906,6 @@ impl TypeChecker {
             if import.0 == name {
                 import.2 = true;
                 return;
-            }
-        }
-    }
-
-    /// Check a module
-    pub fn check_module(&mut self, module: &Module) -> Result<(), DiagnosticBag> {
-        // First pass: collect all type/enum/fn/trait/impl definitions and imports
-        for item in &module.items {
-            match item {
-                Item::Import(import) => {
-                    // Validate that the import path resolves to a known module
-                    self.validate_import_path(import);
-
-                    // Track imports for W0002 (unused import)
-                    // Skip public re-exports — they exist for external consumers
-                    if import.public {
-                        continue;
-                    }
-                    let import_name = match &import.kind {
-                        ImportKind::Module => {
-                            import.path.segments.last().cloned().unwrap_or_default()
-                        }
-                        ImportKind::Alias(alias) => alias.clone(),
-                        ImportKind::Items(items) => {
-                            // Track each imported item
-                            for item_name in items {
-                                self.imports
-                                    .push((item_name.clone(), import.span.clone(), false));
-                            }
-                            continue;
-                        }
-                    };
-                    self.imports.push((import_name, import.span.clone(), false));
-                }
-                Item::TypeDef(def) => self.env.register_type(def.clone()),
-                Item::EnumDef(def) => {
-                    self.env.register_enum(def.clone());
-                    // Register each variant as a callable constructor
-                    let enum_type = Type::Named(def.name.clone(), vec![]);
-                    for variant in &def.variants {
-                        if variant.fields.is_empty() {
-                            // Nullary variant (e.g., None, Red)
-                            self.env.define(variant.name.clone(), enum_type.clone());
-                        } else {
-                            // Variant with fields (e.g., Circle(r: Float))
-                            let param_types: Vec<Type> = variant
-                                .fields
-                                .iter()
-                                .map(|f| self.resolve_type_expr(&f.ty))
-                                .collect();
-                            self.env.define(
-                                variant.name.clone(),
-                                Type::Function {
-                                    params: param_types,
-                                    ret: Box::new(enum_type.clone()),
-                                    effects: vec![],
-                                },
-                            );
-                        }
-                    }
-                }
-                Item::FnDef(def) => {
-                    self.env.register_fn(def.clone());
-                    // Track for unused function lint
-                    if def.name != "main" {
-                        self.defined_fns
-                            .push((def.name.clone(), def.span.clone(), def.visibility));
-                    }
-                    // Resolve param types with type params in scope
-                    let old_params = self.current_type_params.clone();
-                    for tp in &def.type_params {
-                        self.current_type_params.insert(tp.clone());
-                    }
-                    let param_types: Vec<Type> = def
-                        .params
-                        .iter()
-                        .map(|p| self.resolve_type_expr(&p.ty))
-                        .collect();
-                    let ret_type = def
-                        .return_type
-                        .as_ref()
-                        .map(|t| self.resolve_type_expr(t))
-                        .unwrap_or(Type::Unit);
-                    self.current_type_params = old_params;
-                    self.env.define(
-                        def.name.clone(),
-                        Type::Function {
-                            params: param_types,
-                            ret: Box::new(ret_type),
-                            effects: def.effects.clone(),
-                        },
-                    );
-                }
-                Item::TraitDef(def) => {
-                    self.env.register_trait(def.clone());
-                }
-                Item::ImplBlock(impl_block) => {
-                    // Register that this type implements this trait
-                    let type_name = type_expr_to_name(&impl_block.target_type);
-                    self.trait_impls
-                        .insert((impl_block.trait_name.clone(), type_name));
-                }
-                _ => {}
-            }
-        }
-
-        // Second pass: type check all items
-        for item in &module.items {
-            self.check_item(item);
-        }
-
-        // W0002: Emit warnings for unused imports
-        for (name, span, used) in &self.imports {
-            if !*used {
-                self.diagnostics.push(
-                    Diagnostic::warning(crate::diagnostics::error_codes::warnings::UNUSED_IMPORT)
-                        .message(format!("Unused import `{}`", name))
-                        .span(span.clone())
-                        .note(Note::new("remove this import if it is no longer needed"))
-                        .suggestion(
-                            Suggestion::new("Remove this import")
-                                .with_edit(Edit::new(span.clone(), "")),
-                        )
-                        .build(),
-                );
-            }
-        }
-
-        // W0008: Emit warnings for unused private functions
-        for (name, span, visibility) in &self.defined_fns {
-            // Only warn about private functions — public ones may be used externally
-            if matches!(visibility, Visibility::Private)
-                && !self.called_fns.contains(name)
-                && !name.starts_with('_')
-            {
-                self.diagnostics.push(
-                    Diagnostic::warning(crate::diagnostics::error_codes::warnings::UNUSED_FUNCTION)
-                        .message(format!("Function `{}` is defined but never used", name))
-                        .span(span.clone())
-                        .note(Note::new(
-                            "if this is intentional, prefix the name with `_` or make it `public`",
-                        ))
-                        .build(),
-                );
-            }
-        }
-
-        if self.diagnostics.has_errors() {
-            Err(self.diagnostics.clone())
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Get diagnostics (including non-error diagnostics like warnings)
-    pub fn diagnostics(&self) -> &DiagnosticBag {
-        &self.diagnostics
-    }
-
-    /// Check a single item
-    fn check_item(&mut self, item: &Item) {
-        match item {
-            Item::Import(import) => {
-                // B1: Resolve imported module and register types of all
-                // imported symbols for cross-file type checking.
-                self.resolve_import_types(import);
-
-                // Fallback: register any unresolved names as Unknown so they
-                // don't trigger E1002 "Unknown identifier" errors.
-                match &import.kind {
-                    ImportKind::Module => {
-                        if let Some(name) = import.path.segments.last() {
-                            if self.env.lookup(name).is_none() {
-                                self.env.define(name.clone(), Type::Unknown);
-                            }
-                        }
-                    }
-                    ImportKind::Alias(alias) => {
-                        if self.env.lookup(alias).is_none() {
-                            self.env.define(alias.clone(), Type::Unknown);
-                        }
-                    }
-                    ImportKind::Items(items) => {
-                        for item_name in items {
-                            if self.env.lookup(item_name).is_none() {
-                                self.env.define(item_name.clone(), Type::Unknown);
-                            }
-                        }
-                    }
-                }
-            }
-            Item::TypeDef(def) => self.check_typedef(def),
-            Item::EnumDef(def) => self.check_enumdef(def),
-            Item::FnDef(def) => self.check_fndef(def),
-            Item::TraitDef(def) => {
-                // Validate trait method signatures
-                self.env.register_trait(def.clone());
-            }
-            Item::ImplBlock(impl_block) => {
-                // Validate that the impl provides all methods required by the trait
-                if let Some(trait_def) = self.env.lookup_trait(&impl_block.trait_name).cloned() {
-                    let impl_method_names: HashSet<String> =
-                        impl_block.methods.iter().map(|m| m.name.clone()).collect();
-                    for trait_method in &trait_def.methods {
-                        if !impl_method_names.contains(&trait_method.name) {
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    crate::diagnostics::error_codes::types::TYPE_MISMATCH,
-                                )
-                                .message(format!(
-                                    "Missing method `{}` required by trait `{}`",
-                                    trait_method.name, impl_block.trait_name
-                                ))
-                                .span(impl_block.span.clone())
-                                .build(),
-                            );
-                        }
-                    }
-                }
-                // Check each method in the impl block
-                for method in &impl_block.methods {
-                    self.check_fndef(method);
-                }
-            }
-            Item::EffectDef(_) => {
-                // Effect definitions are structurally valid if parsed
-            }
-            Item::Test(test) => self.check_test(test),
-            Item::Property(prop) => self.check_property(prop),
-        }
-    }
-
-    fn check_typedef(&mut self, def: &TypeDef) {
-        // Resolve the underlying type expression to verify it references valid types
-        let _resolved = self.resolve_type_expr(&def.value);
-
-        // If the typedef has an invariant, type-check it
-        if let Some(invariant) = &def.invariant {
-            let mut inv_env = self.env.child();
-            // `self` is available inside the invariant as the value being checked
-            inv_env.define("self".to_string(), self.resolve_type_expr(&def.value));
-            let mut effects = HashSet::new();
-            let inv_ty = self.check_expr_with_effects(invariant, &inv_env, &mut effects);
-            if inv_ty != Type::Bool && inv_ty != Type::Unknown {
-                self.diagnostics.push(
-                    Diagnostic::error(crate::diagnostics::error_codes::types::TYPE_MISMATCH)
-                        .message(format!(
-                            "Type invariant for `{}` must be a Bool expression, found {:?}",
-                            def.name, inv_ty
-                        ))
-                        .span(def.span.clone())
-                        .build(),
-                );
-            }
-        }
-    }
-
-    fn check_enumdef(&mut self, def: &EnumDef) {
-        // Check for duplicate variant names
-        let mut seen_variants = HashSet::new();
-        for variant in &def.variants {
-            if !seen_variants.insert(&variant.name) {
-                self.diagnostics.push(
-                    Diagnostic::error(crate::diagnostics::error_codes::types::DUPLICATE_FIELD)
-                        .message(format!(
-                            "Duplicate variant `{}` in enum `{}`",
-                            variant.name, def.name
-                        ))
-                        .span(variant.span.clone())
-                        .build(),
-                );
-            }
-
-            // Check for duplicate field names within each variant
-            let mut seen_fields = HashSet::new();
-            for field in &variant.fields {
-                if !seen_fields.insert(&field.name) {
-                    self.diagnostics.push(
-                        Diagnostic::error(crate::diagnostics::error_codes::types::DUPLICATE_FIELD)
-                            .message(format!(
-                                "Duplicate field `{}` in variant `{}`",
-                                field.name, variant.name
-                            ))
-                            .span(field.span.clone())
-                            .build(),
-                    );
-                }
-
-                // Resolve each field type to check it's valid
-                let _resolved = self.resolve_type_expr(&field.ty);
-            }
-        }
-    }
-
-    fn check_fndef(&mut self, def: &FnDef) {
-        let mut fn_env = self.env.child();
-
-        // Push lint scope for function body
-        self.push_lint_scope();
-
-        // Register type parameters as TypeParam in scope
-        let old_type_params = self.current_type_params.clone();
-        for tp in &def.type_params {
-            self.current_type_params.insert(tp.clone());
-            fn_env.define(tp.clone(), Type::TypeParam(tp.clone()));
-        }
-
-        // Add parameters to environment
-        for param in &def.params {
-            let ty = self.resolve_type_expr(&param.ty);
-            fn_env.define(param.name.clone(), ty);
-            // For destructured parameters, also register the bindings from the pattern
-            if let Some(ref pattern) = param.pattern {
-                collect_pattern_bindings(pattern, &mut fn_env);
-            } else {
-                self.lint_define_var(&param.name, &param.span);
-            }
-        }
-
-        // Check body and collect effects used
-        let mut effects_used = HashSet::new();
-        let body_type = self.check_block_with_effects(&def.body, &mut fn_env, &mut effects_used);
-
-        // P1: Infer return type for private functions without explicit annotation
-        if def.return_type.is_none() && def.visibility == crate::parser::ast::Visibility::Private {
-            // Update the registered function type with the inferred body type
-            let param_types: Vec<Type> = def
-                .params
-                .iter()
-                .map(|p| self.resolve_type_expr(&p.ty))
-                .collect();
-            self.env.define(
-                def.name.clone(),
-                Type::Function {
-                    params: param_types,
-                    ret: Box::new(body_type),
-                    effects: def.effects.clone(),
-                },
-            );
-        }
-
-        // Pop lint scope — emits W0001 for unused variables/params
-        self.pop_lint_scope();
-
-        // Restore type params
-        self.current_type_params = old_type_params;
-
-        // C4: Effect enforcement - check that used effects are declared
-        let declared_effects: HashSet<String> = def.effects.iter().cloned().collect();
-        for used_effect in &effects_used {
-            if !declared_effects.contains(used_effect) {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        crate::diagnostics::error_codes::effects::EFFECT_NOT_DECLARED,
-                    )
-                    .message(format!(
-                        "Effect `{}` used but not declared in function `{}`",
-                        used_effect, def.name
-                    ))
-                    .span(def.span.clone())
-                    .note(Note::new(format!(
-                        "function `{}` must declare `effects({})` or remove this call",
-                        def.name, used_effect
-                    )))
-                    .suggestion(Suggestion::new(format!(
-                        "Add `effects({})` to the function signature",
-                        effects_used.iter().cloned().collect::<Vec<_>>().join(", ")
-                    )))
-                    .build(),
-                );
-            }
-        }
-    }
-
-    fn check_test(&mut self, test: &TestBlock) {
-        let mut test_env = self.env.child();
-        let mut effects_used = HashSet::new();
-        self.push_lint_scope();
-        self.check_block_with_effects(&test.body, &mut test_env, &mut effects_used);
-        self.pop_lint_scope();
-    }
-
-    fn check_property(&mut self, prop: &PropertyBlock) {
-        let mut prop_env = self.env.child();
-        let mut effects_used = HashSet::new();
-        self.push_lint_scope();
-        self.check_block_with_effects(&prop.body, &mut prop_env, &mut effects_used);
-        self.pop_lint_scope();
-    }
-
-    fn check_block_with_effects(
-        &mut self,
-        block: &Block,
-        env: &mut TypeEnv,
-        effects: &mut HashSet<String>,
-    ) -> Type {
-        let mut seen_return = false;
-        for stmt in &block.stmts {
-            // W0003: Unreachable code after return
-            if seen_return {
-                let stmt_span = match stmt {
-                    Stmt::Let { span, .. }
-                    | Stmt::LetPattern { span, .. }
-                    | Stmt::Assign { span, .. }
-                    | Stmt::Expr { span, .. }
-                    | Stmt::Return { span, .. } => span.clone(),
-                };
-                self.diagnostics.push(
-                    Diagnostic::warning(
-                        crate::diagnostics::error_codes::warnings::UNREACHABLE_CODE,
-                    )
-                    .message("Unreachable code after return statement")
-                    .span(stmt_span)
-                    .note(Note::new("this code will never be executed"))
-                    .build(),
-                );
-                break;
-            }
-
-            if matches!(stmt, Stmt::Return { .. }) {
-                seen_return = true;
-            }
-
-            self.check_stmt_with_effects(stmt, env, effects);
-        }
-
-        if let Some(expr) = &block.expr {
-            if seen_return {
-                self.diagnostics.push(
-                    Diagnostic::warning(
-                        crate::diagnostics::error_codes::warnings::UNREACHABLE_CODE,
-                    )
-                    .message("Unreachable expression after return statement")
-                    .span(expr.span().clone())
-                    .note(Note::new("this expression will never be evaluated"))
-                    .build(),
-                );
-            }
-            self.check_expr_with_effects(expr, env, effects)
-        } else {
-            Type::Unit
-        }
-    }
-
-    fn check_stmt_with_effects(
-        &mut self,
-        stmt: &Stmt,
-        env: &mut TypeEnv,
-        effects: &mut HashSet<String>,
-    ) {
-        match stmt {
-            Stmt::Let {
-                name,
-                ty,
-                value,
-                span,
-                ..
-            } => {
-                let value_type = self.check_expr_with_effects(value, env, effects);
-
-                let declared_type = ty.as_ref().map(|t| self.resolve_type_expr(t));
-
-                if let Some(declared) = &declared_type {
-                    if !self.types_compatible(&value_type, declared) {
-                        let type_display = format_type(&value_type);
-                        let mut suggestion = Suggestion::new(format!(
-                            "Change the type annotation to `{}`",
-                            type_display
-                        ));
-                        // If we have the type expression span, add a concrete edit
-                        if let Some(type_expr) = ty {
-                            let type_span = type_expr_span(type_expr);
-                            suggestion = suggestion.with_edit(Edit::new(type_span, &type_display));
-                        }
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                crate::diagnostics::error_codes::types::TYPE_MISMATCH,
-                            )
-                            .message(format!(
-                                "Expected type {:?}, found {:?}",
-                                declared, value_type
-                            ))
-                            .suggestion(suggestion)
-                            .build(),
-                        );
-                    }
-                }
-
-                env.define(name.clone(), declared_type.unwrap_or(value_type));
-
-                // Track for lint (W0001 unused var, W0006 shadowed binding)
-                self.lint_define_var(name, span);
-            }
-            Stmt::LetPattern { pattern, value, .. } => {
-                self.check_expr_with_effects(value, env, effects);
-                // Bind pattern variables into the environment
-                collect_pattern_bindings(pattern, env);
-            }
-            Stmt::Assign { target, value, .. } => {
-                let _target_type = self.check_expr_with_effects(target, env, effects);
-                let _value_type = self.check_expr_with_effects(value, env, effects);
-            }
-            Stmt::Expr { expr, .. } => {
-                self.check_expr_with_effects(expr, env, effects);
-            }
-            Stmt::Return { value, .. } => {
-                if let Some(v) = value {
-                    self.check_expr_with_effects(v, env, effects);
-                }
-            }
-        }
-    }
-
-    fn check_expr_with_effects(
-        &mut self,
-        expr: &Expr,
-        env: &TypeEnv,
-        effects: &mut HashSet<String>,
-    ) -> Type {
-        match expr {
-            Expr::IntLit { .. } => Type::Int,
-            Expr::FloatLit { .. } => Type::Float,
-            Expr::BoolLit { .. } => Type::Bool,
-            Expr::TextLit { .. } => Type::Text,
-            Expr::UnitLit { .. } => Type::Unit,
-            Expr::Ident { name, span, .. } => {
-                // Built-in constructors and effects are always available
-                match name.as_str() {
-                    "Some" | "None" | "Ok" | "Err" => Type::Unknown,
-                    "Console" | "Fs" | "Net" | "Clock" | "Rand" | "Env" | "Map" | "Set" => {
-                        Type::Unknown
-                    }
-                    "assert" | "assert_eq" | "print" | "println" | "len" | "to_text" | "range"
-                    | "abs" | "min" | "max" | "pow" | "to_int" | "to_float" | "sqrt" | "floor"
-                    | "ceil" | "round" => Type::Unknown,
-                    // v1.1: JSON builtins
-                    "json_parse" => Type::Function {
-                        params: vec![Type::Text],
-                        ret: Box::new(Type::Json),
-                        effects: vec![],
-                    },
-                    "json_stringify" => Type::Function {
-                        params: vec![Type::Json],
-                        ret: Box::new(Type::Text),
-                        effects: vec![],
-                    },
-                    // v1.1: Regex builtins
-                    "regex_match" => Type::Function {
-                        params: vec![Type::Text, Type::Text],
-                        ret: Box::new(Type::Option(Box::new(Type::Json))),
-                        effects: vec![],
-                    },
-                    "regex_find_all" => Type::Function {
-                        params: vec![Type::Text, Type::Text],
-                        ret: Box::new(Type::List(Box::new(Type::Json))),
-                        effects: vec![],
-                    },
-                    "regex_replace" => Type::Function {
-                        params: vec![Type::Text, Type::Text, Type::Text],
-                        ret: Box::new(Type::Text),
-                        effects: vec![],
-                    },
-                    "regex_split" => Type::Function {
-                        params: vec![Type::Text, Type::Text],
-                        ret: Box::new(Type::List(Box::new(Type::Text))),
-                        effects: vec![],
-                    },
-                    "regex_is_match" => Type::Function {
-                        params: vec![Type::Text, Type::Text],
-                        ret: Box::new(Type::Bool),
-                        effects: vec![],
-                    },
-                    // v1.1: Effect convenience builtins
-                    "read_file" => Type::Function {
-                        params: vec![Type::Text],
-                        ret: Box::new(Type::Text),
-                        effects: vec!["Fs".to_string()],
-                    },
-                    "write_file" => Type::Function {
-                        params: vec![Type::Text, Type::Text],
-                        ret: Box::new(Type::Unit),
-                        effects: vec!["Fs".to_string()],
-                    },
-                    "http_get" => Type::Function {
-                        params: vec![Type::Text],
-                        ret: Box::new(Type::Text),
-                        effects: vec!["Net".to_string()],
-                    },
-                    "http_post" => Type::Function {
-                        params: vec![Type::Text, Type::Text],
-                        ret: Box::new(Type::Text),
-                        effects: vec!["Net".to_string()],
-                    },
-                    "random_int" => Type::Function {
-                        params: vec![Type::Int, Type::Int],
-                        ret: Box::new(Type::Int),
-                        effects: vec!["Rand".to_string()],
-                    },
-                    "random_bool" => Type::Function {
-                        params: vec![],
-                        ret: Box::new(Type::Bool),
-                        effects: vec!["Rand".to_string()],
-                    },
-                    "current_time_millis" => Type::Function {
-                        params: vec![],
-                        ret: Box::new(Type::Int),
-                        effects: vec!["Clock".to_string()],
-                    },
-                    "get_env" => Type::Function {
-                        params: vec![Type::Text],
-                        ret: Box::new(Type::Option(Box::new(Type::Text))),
-                        effects: vec!["Env".to_string()],
-                    },
-                    _ => {
-                        // Mark variable as used for W0001 lint
-                        self.lint_use_var(name);
-                        // Track function references for unused function lint
-                        self.called_fns.insert(name.clone());
-
-                        if let Some(ty) = env.lookup(name) {
-                            ty.clone()
-                        } else {
-                            let mut diag = Diagnostic::error(
-                                crate::diagnostics::error_codes::types::UNKNOWN_IDENTIFIER,
-                            )
-                            .message(format!("Unknown identifier: {}", name))
-                            .span(span.clone());
-
-                            // Suggest similar names from the environment
-                            if let Some(similar) = find_similar_name(name, env) {
-                                diag = diag
-                                    .note(Note::new(format!("did you mean `{}`?", similar)))
-                                    .suggestion(
-                                        Suggestion::new(format!("Replace with `{}`", similar))
-                                            .with_edit(Edit::new(span.clone(), &similar)),
-                                    );
-                            }
-
-                            self.diagnostics.push(diag.build());
-                            Type::Unknown
-                        }
-                    }
-                }
-            }
-            Expr::Binary {
-                op, left, right, ..
-            } => {
-                let left_ty = self.check_expr_with_effects(left, env, effects);
-                let right_ty = self.check_expr_with_effects(right, env, effects);
-
-                match op {
-                    // Comparison operators always return Bool
-                    BinaryOp::Eq
-                    | BinaryOp::Ne
-                    | BinaryOp::Lt
-                    | BinaryOp::Le
-                    | BinaryOp::Gt
-                    | BinaryOp::Ge => Type::Bool,
-                    // Logical operators return Bool
-                    BinaryOp::And | BinaryOp::Or => Type::Bool,
-                    // Arithmetic operators
-                    BinaryOp::Add
-                    | BinaryOp::Sub
-                    | BinaryOp::Mul
-                    | BinaryOp::Div
-                    | BinaryOp::Mod => {
-                        if left_ty == Type::Int && right_ty == Type::Int {
-                            Type::Int
-                        } else if left_ty == Type::Float || right_ty == Type::Float {
-                            Type::Float
-                        } else if left_ty == Type::Text
-                            && right_ty == Type::Text
-                            && *op == BinaryOp::Add
-                        {
-                            Type::Text
-                        } else {
-                            Type::Unknown
-                        }
-                    }
-                    // Pipe operator returns the return type of the right-hand function
-                    BinaryOp::Pipe => {
-                        if let Type::Function { ret, .. } = right_ty {
-                            *ret
-                        } else {
-                            Type::Unknown
-                        }
-                    }
-                }
-            }
-            Expr::If {
-                cond,
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                let cond_ty = self.check_expr_with_effects(cond, env, effects);
-                if cond_ty != Type::Bool && cond_ty != Type::Unknown {
-                    self.diagnostics.push(
-                        Diagnostic::error(crate::diagnostics::error_codes::types::TYPE_MISMATCH)
-                            .message("Condition must be Bool")
-                            .build(),
-                    );
-                }
-
-                let mut then_env = env.clone();
-                let then_ty = self.check_block_with_effects(then_branch, &mut then_env, effects);
-
-                if let Some(else_expr) = else_branch {
-                    let else_ty = self.check_expr_with_effects(else_expr, env, effects);
-                    if then_ty != else_ty && then_ty != Type::Unknown && else_ty != Type::Unknown {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                crate::diagnostics::error_codes::types::TYPE_MISMATCH,
-                            )
-                            .message("If branches have different types")
-                            .build(),
-                        );
-                    }
-                    then_ty
-                } else {
-                    Type::Unit
-                }
-            }
-            Expr::Match {
-                expr: scrutinee,
-                arms,
-                span,
-                ..
-            } => {
-                let scrutinee_ty = self.check_expr_with_effects(scrutinee, env, effects);
-
-                // Check each arm body with pattern bindings in scope
-                let mut first_arm_ty = Type::Unit;
-                for (i, arm) in arms.iter().enumerate() {
-                    let mut arm_env = env.clone();
-                    collect_pattern_bindings(&arm.pattern, &mut arm_env);
-                    // Check guard expression if present
-                    if let Some(guard) = &arm.guard {
-                        self.check_expr_with_effects(guard, &arm_env, effects);
-                    }
-                    let arm_ty = self.check_expr_with_effects(&arm.body, &arm_env, effects);
-                    if i == 0 {
-                        first_arm_ty = arm_ty;
-                    }
-                }
-
-                // C2: Exhaustiveness checking
-                let patterns: Vec<&Pattern> = arms.iter().map(|a| &a.pattern).collect();
-                self.check_match_exhaustiveness(&scrutinee_ty, &patterns, span, env);
-
-                first_arm_ty
-            }
-            Expr::Call { func, args, .. } => {
-                let func_ty = self.check_expr_with_effects(func, env, effects);
-
-                let arg_types: Vec<Type> = args
-                    .iter()
-                    .map(|arg| self.check_expr_with_effects(arg, env, effects))
-                    .collect();
-
-                if let Type::Function {
-                    params,
-                    ret,
-                    effects: fn_effects,
-                } = &func_ty
-                {
-                    // Check arity
-                    if params.len() != arg_types.len()
-                        && !params.is_empty()
-                        && !arg_types.is_empty()
-                    {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                crate::diagnostics::error_codes::types::WRONG_ARGUMENT_COUNT,
-                            )
-                            .message(format!(
-                                "Expected {} argument(s) but found {}",
-                                params.len(),
-                                arg_types.len()
-                            ))
-                            .span(func.span().clone())
-                            .build(),
-                        );
-                    }
-
-                    // B1: Check argument types against parameter types
-                    for (i, (param_ty, arg_ty)) in params.iter().zip(arg_types.iter()).enumerate() {
-                        if !self.types_compatible(param_ty, arg_ty) {
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    crate::diagnostics::error_codes::types::TYPE_MISMATCH,
-                                )
-                                .message(format!(
-                                    "Type mismatch in argument {}: expected `{}`, found `{}`",
-                                    i + 1,
-                                    format_type(param_ty),
-                                    format_type(arg_ty)
-                                ))
-                                .span(if i < args.len() {
-                                    args[i].span().clone()
-                                } else {
-                                    func.span().clone()
-                                })
-                                .build(),
-                            );
-                        }
-                    }
-
-                    // B1: Propagate effects from called function to caller
-                    // This allows the existing effect enforcement (in check_fndef)
-                    // to verify the caller declares the necessary effects.
-                    for fn_effect in fn_effects {
-                        effects.insert(fn_effect.clone());
-                    }
-
-                    // Try generic type parameter inference if the called function
-                    // has type params
-                    if let Expr::Ident { name, span, .. } = func.as_ref() {
-                        if let Some(fn_def) = env.lookup_fn(name).cloned() {
-                            if !fn_def.type_params.is_empty() {
-                                let bindings =
-                                    self.unify_type_params(&fn_def.type_params, params, &arg_types);
-
-                                // Check trait bounds on type parameters
-                                for (param_name, bound_name) in &fn_def.type_param_bounds {
-                                    if let Some(concrete_ty) = bindings.get(param_name) {
-                                        let concrete_name = format_type(concrete_ty);
-                                        if !self
-                                            .trait_impls
-                                            .contains(&(bound_name.clone(), concrete_name.clone()))
-                                        {
-                                            self.diagnostics.push(
-                                                Diagnostic::error(crate::diagnostics::error_codes::types::TRAIT_CONSTRAINT_NOT_SATISFIED)
-                                                    .message(format!(
-                                                        "Type `{}` does not implement trait `{}` required by type parameter `{}`",
-                                                        concrete_name, bound_name, param_name
-                                                    ))
-                                                    .span(span.clone())
-                                                    .note(Note::new(format!(
-                                                        "add `impl {} for {} {{ ... }}` to satisfy this constraint",
-                                                        bound_name, concrete_name
-                                                    )))
-                                                    .build(),
-                                            );
-                                        }
-                                    }
-                                }
-
-                                // Substitute type params in return type
-                                let substituted_ret = self.substitute_type_params(ret, &bindings);
-                                return substituted_ret;
-                            }
-                        }
-                    }
-
-                    *ret.clone()
-                } else {
-                    Type::Unknown
-                }
-            }
-            // C4: Track effect usage from qualified identifiers (e.g., Console.println)
-            Expr::QualifiedIdent { module, .. } => {
-                let known_effects = ["Console", "Fs", "Net", "Clock", "Rand", "Env"];
-                if known_effects.contains(&module.as_str()) {
-                    effects.insert(module.clone());
-                }
-                Type::Unknown
-            }
-            // C4: Track effect usage from method calls (e.g., Console.println())
-            Expr::MethodCall {
-                receiver,
-                method: _,
-                args,
-                ..
-            } => {
-                // Check if receiver is an effect name
-                if let Expr::Ident { name, .. } = receiver.as_ref() {
-                    let known_effects = ["Console", "Fs", "Net", "Clock", "Rand", "Env"];
-                    if known_effects.contains(&name.as_str()) {
-                        effects.insert(name.clone());
-                    }
-                }
-                self.check_expr_with_effects(receiver, env, effects);
-                for arg in args {
-                    self.check_expr_with_effects(arg, env, effects);
-                }
-                Type::Unknown
-            }
-            Expr::Record { fields, .. } => {
-                let field_types: Vec<_> = fields
-                    .iter()
-                    .map(|(name, expr)| {
-                        (
-                            name.clone(),
-                            self.check_expr_with_effects(expr, env, effects),
-                        )
-                    })
-                    .collect();
-                Type::Record(field_types)
-            }
-            Expr::FieldAccess { expr, field, .. } => {
-                let expr_ty = self.check_expr_with_effects(expr, env, effects);
-                if let Type::Record(fields) = expr_ty {
-                    fields
-                        .iter()
-                        .find(|(n, _)| n == field)
-                        .map(|(_, t)| t.clone())
-                        .unwrap_or(Type::Unknown)
-                } else if expr_ty == Type::Json {
-                    // Field access on Json returns Json (dynamic access)
-                    Type::Json
-                } else {
-                    Type::Unknown
-                }
-            }
-            Expr::Block { block, .. } => {
-                let mut block_env = env.clone();
-                self.check_block_with_effects(block, &mut block_env, effects)
-            }
-            Expr::Unary { expr, .. } => {
-                self.check_expr_with_effects(expr, env, effects);
-                Type::Unknown
-            }
-            Expr::Try { expr, .. } | Expr::TryElse { expr, .. } => {
-                self.check_expr_with_effects(expr, env, effects);
-                Type::Unknown
-            }
-            Expr::ListLit { elements, .. } => {
-                let mut elem_ty = Type::Unknown;
-                for elem in elements {
-                    let ty = self.check_expr_with_effects(elem, env, effects);
-                    if elem_ty == Type::Unknown {
-                        elem_ty = ty;
-                    }
-                }
-                Type::List(Box::new(elem_ty))
-            }
-            Expr::Lambda {
-                params,
-                return_type,
-                body,
-                ..
-            } => {
-                let mut lambda_env = env.clone();
-                self.push_lint_scope();
-                for param in params {
-                    let ty = param
-                        .ty
-                        .as_ref()
-                        .map(|t| self.resolve_type_expr(t))
-                        .unwrap_or(Type::Unknown);
-                    lambda_env.define(param.name.clone(), ty);
-                    self.lint_define_var(&param.name, &param.span);
-                }
-                let _body_ty = self.check_block_with_effects(body, &mut lambda_env, effects);
-                self.pop_lint_scope();
-
-                let param_types: Vec<Type> = params
-                    .iter()
-                    .map(|p| {
-                        p.ty.as_ref()
-                            .map(|t| self.resolve_type_expr(t))
-                            .unwrap_or(Type::Unknown)
-                    })
-                    .collect();
-                let ret_ty = return_type
-                    .as_ref()
-                    .map(|t| self.resolve_type_expr(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Function {
-                    params: param_types,
-                    ret: Box::new(ret_ty),
-                    effects: Vec::new(),
-                }
-            }
-            Expr::ForIn {
-                binding,
-                pattern,
-                iter,
-                body,
-                ..
-            } => {
-                self.check_expr_with_effects(iter, env, effects);
-                let mut loop_env = env.clone();
-                self.push_lint_scope();
-                // E8: If there's a destructuring pattern, register pattern vars
-                if let Some(pat) = pattern {
-                    self.register_pattern_vars(pat, &mut loop_env, Type::Unknown);
-                } else {
-                    loop_env.define(binding.clone(), Type::Unknown);
-                    self.lint_define_var(binding, iter.span());
-                }
-                self.check_block_with_effects(body, &mut loop_env, effects);
-                self.pop_lint_scope();
-                Type::Unit
-            }
-            Expr::While { cond, body, .. } => {
-                self.check_expr_with_effects(cond, env, effects);
-                let mut loop_env = env.clone();
-                self.push_lint_scope();
-                self.check_block_with_effects(body, &mut loop_env, effects);
-                self.pop_lint_scope();
-                Type::Unit
-            }
-            Expr::Break { .. } | Expr::Continue { .. } => Type::Unit,
-            Expr::StringInterp { parts, .. } => {
-                for part in parts {
-                    if let StringPart::Expr(expr) = part {
-                        self.check_expr_with_effects(expr, env, effects);
-                    }
-                }
-                Type::Text
-            }
-            Expr::TupleLit { elements, .. } => {
-                let elem_types: Vec<Type> = elements
-                    .iter()
-                    .map(|elem| self.check_expr_with_effects(elem, env, effects))
-                    .collect();
-                Type::Tuple(elem_types)
-            }
-            Expr::MapLit { entries, .. } => {
-                for (k, v) in entries {
-                    self.check_expr_with_effects(k, env, effects);
-                    self.check_expr_with_effects(v, env, effects);
-                }
-                Type::Unknown // Map type not fully tracked yet
-            }
-            Expr::Range {
-                start, end, span, ..
-            } => {
-                let start_ty = self.check_expr_with_effects(start, env, effects);
-                let end_ty = self.check_expr_with_effects(end, env, effects);
-                // Both bounds must be Int
-                if !self.types_compatible(&start_ty, &Type::Int) {
-                    self.diagnostics.push(
-                        Diagnostic::error(crate::diagnostics::error_codes::types::TYPE_MISMATCH)
-                            .message(format!("Range start must be Int, found {:?}", start_ty))
-                            .span(span.clone())
-                            .build(),
-                    );
-                }
-                if !self.types_compatible(&end_ty, &Type::Int) {
-                    self.diagnostics.push(
-                        Diagnostic::error(crate::diagnostics::error_codes::types::TYPE_MISMATCH)
-                            .message(format!("Range end must be Int, found {:?}", end_ty))
-                            .span(span.clone())
-                            .build(),
-                    );
-                }
-                Type::List(Box::new(Type::Int))
-            }
-            // E2: Index access — check the inner expression and index
-            Expr::IndexAccess { expr, index, .. } => {
-                let collection_type = self.check_expr_with_effects(expr, env, effects);
-                let _index_type = self.check_expr_with_effects(index, env, effects);
-                // Return the element type if we can determine it
-                match collection_type {
-                    Type::List(inner) => *inner,
-                    Type::Text => Type::Text,
-                    Type::Json => Type::Json,
-                    Type::Tuple(elements) => {
-                        // If the index is a literal int, we can be precise
-                        if let Expr::IntLit { value, .. } = index.as_ref() {
-                            let idx = *value as usize;
-                            if idx < elements.len() {
-                                elements[idx].clone()
-                            } else {
-                                Type::Unknown
-                            }
-                        } else {
-                            Type::Unknown
-                        }
-                    }
-                    _ => Type::Unknown,
-                }
-            }
-            Expr::Await { expr, .. } => {
-                // P6.5: await just checks the inner expression
-                self.check_expr_with_effects(expr, env, effects)
-            }
-            Expr::Hole { span, .. } => {
-                self.diagnostics.push(
-                    Diagnostic::info("H0001")
-                        .message("Typed hole - type unknown")
-                        .span(span.clone())
-                        .build(),
-                );
-                Type::Unknown
             }
         }
     }
@@ -2263,47 +1140,69 @@ impl TypeChecker {
 
     fn resolve_type_expr(&self, ty: &TypeExpr) -> Type {
         match ty {
-            TypeExpr::Named { name, args, .. } => match name.as_str() {
-                "Int" => Type::Int,
-                "Float" => Type::Float,
-                "Bool" => Type::Bool,
-                "Text" => Type::Text,
-                "Unit" => Type::Unit,
-                "Json" => Type::Json,
-                "Option" if args.len() == 1 => {
-                    Type::Option(Box::new(self.resolve_type_expr(&args[0])))
-                }
-                "Result" if args.len() == 2 => Type::Result(
-                    Box::new(self.resolve_type_expr(&args[0])),
-                    Box::new(self.resolve_type_expr(&args[1])),
-                ),
-                "List" if args.len() == 1 => Type::List(Box::new(self.resolve_type_expr(&args[0]))),
-                "Map" if args.len() == 2 => Type::Named(
-                    "Map".to_string(),
-                    vec![
-                        self.resolve_type_expr(&args[0]),
-                        self.resolve_type_expr(&args[1]),
-                    ],
-                ),
-                "Set" if args.len() == 1 => {
-                    Type::Named("Set".to_string(), vec![self.resolve_type_expr(&args[0])])
-                }
-                _ => {
-                    // Check if it's a type parameter in the current generic context
-                    if self.current_type_params.contains(name) && args.is_empty() {
-                        return Type::TypeParam(name.clone());
+            TypeExpr::Named {
+                name, args, span, ..
+            } => {
+                let resolved_args: Vec<Type> =
+                    args.iter().map(|a| self.resolve_type_expr(a)).collect();
+                match name.as_str() {
+                    "Int" => Type::Int,
+                    "Float" => Type::Float,
+                    "Bool" => Type::Bool,
+                    "Text" => Type::Text,
+                    "Unit" => Type::Unit,
+                    "Json" => Type::Json,
+                    "Option" if args.len() == 1 => Type::Option(Box::new(resolved_args[0].clone())),
+                    "Result" if args.len() == 2 => Type::Result(
+                        Box::new(resolved_args[0].clone()),
+                        Box::new(resolved_args[1].clone()),
+                    ),
+                    "List" if args.len() == 1 => Type::List(Box::new(resolved_args[0].clone())),
+                    "Map" if args.len() == 2 => {
+                        Type::map(resolved_args[0].clone(), resolved_args[1].clone())
                     }
-                    // Check for type alias resolution (P1.9)
-                    if let Some(type_def) = self.env.lookup_type(name).cloned() {
-                        self.resolve_type_expr(&type_def.value)
-                    } else {
-                        Type::Named(
-                            name.clone(),
-                            args.iter().map(|a| self.resolve_type_expr(a)).collect(),
-                        )
+                    "Set" if args.len() == 1 => Type::set(resolved_args[0].clone()),
+                    "Self" => match &self.self_type {
+                        Some(t) => t.clone(),
+                        None => Type::TypeParam("Self".to_string()),
+                    },
+                    _ => {
+                        if self.current_type_params.contains(name) && args.is_empty() {
+                            return Type::TypeParam(name.clone());
+                        }
+                        if let Some(type_def) = self.env.lookup_type(name).cloned() {
+                            // Recursive alias: keep it nominal, expand lazily.
+                            if self.alias_stack.borrow().contains(name) {
+                                return Type::Named(name.clone(), resolved_args);
+                            }
+                            self.alias_stack.borrow_mut().push(name.clone());
+                            let body = self.resolve_type_expr_with_params(&type_def);
+                            self.alias_stack.borrow_mut().pop();
+                            let mapping: HashMap<String, Type> = type_def
+                                .type_params
+                                .iter()
+                                .cloned()
+                                .zip(resolved_args)
+                                .collect();
+                            return self.substitute_type_params(&body, &mapping);
+                        }
+                        let known = self.env.lookup_enum(name).is_some()
+                            || self.env.lookup_trait(name).is_some()
+                            || matches!(
+                                name.as_str(),
+                                "Map" | "Set" | "Option" | "Result" | "List" | "Future"
+                            );
+                        if !known {
+                            let mut unknown = self.unknown_types.borrow_mut();
+                            if !unknown.iter().any(|(n, s)| n == name && s == span) {
+                                unknown.push((name.clone(), span.clone()));
+                            }
+                            return Type::Unknown;
+                        }
+                        Type::Named(name.clone(), resolved_args)
                     }
                 }
-            },
+            }
             TypeExpr::Record { fields, .. } => Type::Record(
                 fields
                     .iter()
@@ -2326,122 +1225,55 @@ impl TypeChecker {
         }
     }
 
-    fn types_compatible(&self, actual: &Type, expected: &Type) -> bool {
-        // v1.1: Use the substitution to resolve type variables before comparing
-        let actual = self.subst.apply(actual);
-        let expected = self.subst.apply(expected);
-
-        if actual == Type::Unknown || expected == Type::Unknown {
-            return true;
+    /// Resolve a type alias body with its own type parameters in scope.
+    fn resolve_type_expr_with_params(&self, def: &TypeDef) -> Type {
+        if def.type_params.is_empty() {
+            return self.resolve_type_expr(&def.value);
         }
-        // Type parameters are compatible with anything (they're generic)
-        if matches!(&actual, Type::TypeParam(_)) || matches!(&expected, Type::TypeParam(_)) {
-            return true;
-        }
-        // Type variables are compatible (will be resolved during unification)
-        if matches!(&actual, Type::Var(_)) || matches!(&expected, Type::Var(_)) {
-            return true;
-        }
-        // Json is compatible with any JSON-representable type
-        if actual == Type::Json || expected == Type::Json {
-            return true;
-        }
-        // List[T] compatible with List[U] if T compatible with U
-        if let (Type::List(a), Type::List(b)) = (&actual, &expected) {
-            return self.types_compatible(a, b);
-        }
-        // Tuple(A, B) compatible with Tuple(C, D) if element-wise compatible
-        if let (Type::Tuple(a), Type::Tuple(b)) = (&actual, &expected) {
-            return a.len() == b.len()
-                && a.iter()
-                    .zip(b.iter())
-                    .all(|(x, y)| self.types_compatible(x, y));
-        }
-        // Option types
-        if let (Type::Option(a), Type::Option(b)) = (&actual, &expected) {
-            return self.types_compatible(a, b);
-        }
-        // Result types
-        if let (Type::Result(a_ok, a_err), Type::Result(b_ok, b_err)) = (&actual, &expected) {
-            return self.types_compatible(a_ok, b_ok) && self.types_compatible(a_err, b_err);
-        }
-        // Named types with same name: check type args
-        if let (Type::Named(n1, args1), Type::Named(n2, args2)) = (&actual, &expected) {
-            if n1 == n2 {
-                return args1.len() == args2.len()
-                    && args1
-                        .iter()
-                        .zip(args2.iter())
-                        .all(|(a, b)| self.types_compatible(a, b));
-            }
-        }
-        // Function types
-        if let (
-            Type::Function {
-                params: p1,
-                ret: r1,
-                ..
-            },
-            Type::Function {
-                params: p2,
-                ret: r2,
-                ..
-            },
-        ) = (&actual, &expected)
-        {
-            return p1.len() == p2.len()
-                && p1
-                    .iter()
-                    .zip(p2.iter())
-                    .all(|(a, b)| self.types_compatible(a, b))
-                && self.types_compatible(r1, r2);
-        }
-        actual == expected
+        // Type parameters of the alias resolve to `TypeParam`; they are
+        // substituted by the caller.
+        let mut scoped = TypeChecker::new();
+        scoped.env = self.env.clone();
+        scoped.current_type_params = def.type_params.iter().cloned().collect();
+        *scoped.alias_stack.borrow_mut() = self.alias_stack.borrow().clone();
+        let resolved = scoped.resolve_type_expr(&def.value);
+        self.unknown_types
+            .borrow_mut()
+            .extend(scoped.unknown_types.borrow().iter().cloned());
+        resolved
     }
 
-    /// Attempt to unify type arguments from a generic function call.
-    /// Given a function with type params [T, U, ...] and declared param types,
-    /// tries to bind each type param to a concrete type based on the actual argument types.
-    /// v1.1: Uses the Substitution-based unification for more accurate inference.
-    fn unify_type_params(
-        &mut self,
-        type_params: &[String],
-        declared_param_types: &[Type],
-        actual_arg_types: &[Type],
-    ) -> HashMap<String, Type> {
-        // Create fresh type variables for each type parameter
-        let mut param_vars: HashMap<String, Type> = HashMap::new();
-        for tp in type_params {
-            let fresh = self.subst.fresh_var();
-            param_vars.insert(tp.clone(), fresh);
-        }
-
-        // Substitute type params with fresh vars in declared types
-        for (declared, actual) in declared_param_types.iter().zip(actual_arg_types.iter()) {
-            let instantiated = self.substitute_type_params(declared, &param_vars);
-            // Unify the instantiated declared type with the actual type
-            self.subst.unify(&instantiated, actual);
-        }
-
-        // Extract the resolved bindings
-        let mut bindings: HashMap<String, Type> = HashMap::new();
-        for (name, var) in &param_vars {
-            let resolved = self.subst.apply(var);
-            if !matches!(resolved, Type::Var(_)) {
-                bindings.insert(name.clone(), resolved);
+    /// Report E1012 for type names that resolve to nothing.
+    /// Only names written in `current_file` are reported: an unknown type
+    /// inside an imported module is that module's error, reported when it
+    /// is checked itself.
+    fn flush_unknown_types(&mut self, current_file: &std::path::Path) {
+        let canon =
+            |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let current = canon(current_file);
+        let unknown: Vec<(String, Span)> = self.unknown_types.borrow_mut().drain(..).collect();
+        for (name, span) in unknown {
+            if span.file != current_file && canon(&span.file) != current {
+                continue;
             }
+            let key = format!("{}@{:?}", name, span);
+            if !self.reported_unknown_types.insert(key) {
+                continue;
+            }
+            self.diagnostics.push(
+                Diagnostic::error(crate::diagnostics::error_codes::types::UNKNOWN_TYPE)
+                    .message(format!("Unknown type `{}`", name))
+                    .span(span)
+                    .note(Note::new(
+                        "define it with `type`/`enum`, import it, or check the spelling",
+                    ))
+                    .build(),
+            );
         }
-
-        // Fallback: also try the old unification for any params not resolved
-        for (declared, actual) in declared_param_types.iter().zip(actual_arg_types.iter()) {
-            self.unify_one(declared, actual, type_params, &mut bindings);
-        }
-
-        bindings
     }
 
     /// Substitute TypeParam references with provided types.
-    fn substitute_type_params(&self, ty: &Type, params: &HashMap<String, Type>) -> Type {
+    pub(crate) fn substitute_type_params(&self, ty: &Type, params: &HashMap<String, Type>) -> Type {
         match ty {
             Type::TypeParam(name) => params.get(name).cloned().unwrap_or_else(|| ty.clone()),
             Type::Named(name, args) if params.contains_key(name) && args.is_empty() => {
@@ -2488,119 +1320,11 @@ impl TypeChecker {
             _ => ty.clone(),
         }
     }
-
-    /// Recursively unify a declared type with an actual type, binding type params.
-    fn unify_one(
-        &self,
-        declared: &Type,
-        actual: &Type,
-        type_params: &[String],
-        bindings: &mut HashMap<String, Type>,
-    ) {
-        if *actual == Type::Unknown {
-            return;
-        }
-        match declared {
-            Type::TypeParam(name) if type_params.contains(name) => {
-                if let Some(existing) = bindings.get(name) {
-                    // Already bound - check consistency (but don't error, just keep first)
-                    if !self.types_compatible(actual, existing) {
-                        // Conflicting binding, ignore for now
-                    }
-                } else {
-                    bindings.insert(name.clone(), actual.clone());
-                }
-            }
-            // Named type that matches a type param name
-            Type::Named(name, args)
-                if type_params.contains(name)
-                    && args.is_empty()
-                    && !bindings.contains_key(name) =>
-            {
-                bindings.insert(name.clone(), actual.clone());
-            }
-            Type::List(inner) => {
-                if let Type::List(actual_inner) = actual {
-                    self.unify_one(inner, actual_inner, type_params, bindings);
-                }
-            }
-            Type::Tuple(elems) => {
-                if let Type::Tuple(actual_elems) = actual {
-                    for (d, a) in elems.iter().zip(actual_elems.iter()) {
-                        self.unify_one(d, a, type_params, bindings);
-                    }
-                }
-            }
-            Type::Option(inner) => {
-                if let Type::Option(actual_inner) = actual {
-                    self.unify_one(inner, actual_inner, type_params, bindings);
-                }
-            }
-            Type::Result(ok, err) => {
-                if let Type::Result(actual_ok, actual_err) = actual {
-                    self.unify_one(ok, actual_ok, type_params, bindings);
-                    self.unify_one(err, actual_err, type_params, bindings);
-                }
-            }
-            Type::Named(name, args) => {
-                if let Type::Named(actual_name, actual_args) = actual {
-                    if name == actual_name {
-                        for (d, a) in args.iter().zip(actual_args.iter()) {
-                            self.unify_one(d, a, type_params, bindings);
-                        }
-                    }
-                }
-            }
-            Type::Function { params, ret, .. } => {
-                if let Type::Function {
-                    params: actual_params,
-                    ret: actual_ret,
-                    ..
-                } = actual
-                {
-                    for (d, a) in params.iter().zip(actual_params.iter()) {
-                        self.unify_one(d, a, type_params, bindings);
-                    }
-                    self.unify_one(ret, actual_ret, type_params, bindings);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 impl Default for TypeChecker {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// Collect variable bindings from a pattern into a type environment
-fn collect_pattern_bindings(pattern: &Pattern, env: &mut TypeEnv) {
-    match pattern {
-        Pattern::Ident { name, .. } => {
-            env.define(name.clone(), Type::Unknown);
-        }
-        Pattern::Variant { fields, .. } => {
-            for inner in fields {
-                collect_pattern_bindings(inner, env);
-            }
-        }
-        Pattern::Record { fields, .. } => {
-            for (_, pat) in fields {
-                collect_pattern_bindings(pat, env);
-            }
-        }
-        Pattern::Tuple { elements, .. } => {
-            for inner in elements {
-                collect_pattern_bindings(inner, env);
-            }
-        }
-        Pattern::Wildcard { .. }
-        | Pattern::IntLit { .. }
-        | Pattern::FloatLit { .. }
-        | Pattern::BoolLit { .. }
-        | Pattern::TextLit { .. } => {}
     }
 }
 
@@ -2682,5 +1406,7 @@ pub fn check_exhaustiveness(
         Err(missing)
     }
 }
+#[cfg(test)]
+mod soundness_tests;
 #[cfg(test)]
 mod tests;

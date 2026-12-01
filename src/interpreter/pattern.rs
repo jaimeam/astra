@@ -51,15 +51,8 @@ pub fn match_pattern(pattern: &Pattern, value: &Value) -> Option<Vec<(String, Va
             if let Value::Record(val_fields) = value {
                 let mut bindings = Vec::new();
                 for (name, pat) in fields {
-                    if let Some(field_val) = val_fields.get(name) {
-                        if let Some(sub_bindings) = match_pattern(pat, field_val) {
-                            bindings.extend(sub_bindings);
-                        } else {
-                            return None;
-                        }
-                    } else {
-                        return None;
-                    }
+                    let field_val = val_fields.get(name)?;
+                    bindings.extend(match_pattern(pat, field_val)?);
                 }
                 Some(bindings)
             } else {
@@ -134,15 +127,8 @@ pub fn match_pattern(pattern: &Pattern, value: &Value) -> Option<Vec<(String, Va
                                         return None;
                                     }
                                     for (pat, key) in pats.iter().zip(sorted_keys.iter()) {
-                                        if let Some(val) = field_map.get(*key) {
-                                            if let Some(sub) = match_pattern(pat, val) {
-                                                bindings.extend(sub);
-                                            } else {
-                                                return None;
-                                            }
-                                        } else {
-                                            return None;
-                                        }
+                                        let val = field_map.get(*key)?;
+                                        bindings.extend(match_pattern(pat, val)?);
                                     }
                                     Some(bindings)
                                 } else {
@@ -167,11 +153,7 @@ pub fn match_pattern(pattern: &Pattern, value: &Value) -> Option<Vec<(String, Va
                 }
                 let mut bindings = Vec::new();
                 for (pat, val) in elements.iter().zip(values.iter()) {
-                    if let Some(sub) = match_pattern(pat, val) {
-                        bindings.extend(sub);
-                    } else {
-                        return None;
-                    }
+                    bindings.extend(match_pattern(pat, val)?);
                 }
                 Some(bindings)
             } else {

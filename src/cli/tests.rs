@@ -186,3 +186,50 @@ fn test_init_creates_claude_md() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn test_program_type_errors_follows_local_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("astra.toml"), "[package]\nname = \"t\"\n").unwrap();
+    std::fs::create_dir_all(dir.path().join("src/util")).unwrap();
+    std::fs::write(
+        dir.path().join("src/util/nums.astra"),
+        "module util.nums\n\npublic fn parse(s: Text) -> Int {\n  to_int(s)\n}\n",
+    )
+    .unwrap();
+    let main = dir.path().join("src/main.astra");
+    std::fs::write(
+        &main,
+        "module main\n\nimport util.nums.{parse}\n\nfn main() -> Unit effects(Console) {\n  println(parse(\"1\"))\n}\n",
+    )
+    .unwrap();
+    let errors = program_type_errors(&main);
+    assert_eq!(errors.len(), 1, "expected one error, got {:?}", errors);
+    assert!(errors[0].contains("Option[Int]"), "got {:?}", errors);
+}
+
+#[test]
+fn test_program_type_errors_clean_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.astra");
+    std::fs::write(
+        &main,
+        "module main\n\nfn main() -> Unit effects(Console) {\n  println(to_int(\"1\").unwrap_or(0) + 1)\n}\n",
+    )
+    .unwrap();
+    assert!(program_type_errors(&main).is_empty());
+}
+
+#[test]
+fn test_module_search_dirs_include_ancestors_and_src() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("astra.toml"), "").unwrap();
+    std::fs::create_dir_all(dir.path().join("src/a/b")).unwrap();
+    let base = dir.path().join("src/a/b");
+    let dirs = module_search_dirs(Some(&base));
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    assert!(dirs.contains(&root.join("src/a/b")));
+    assert!(dirs.contains(&root.join("src/a")));
+    assert!(dirs.contains(&root.join("src")));
+    assert!(dirs.contains(&root));
+}

@@ -22,7 +22,7 @@ public fn read_line() -> Option[Text]
 }
 
 ## Reads the entire contents of a file as text.
-public fn read_file(path: Text) -> Text
+public fn read_file(path: Text) -> Result[Text, Text]
   effects(Fs)
 {
   Fs.read(path)

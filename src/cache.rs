@@ -83,6 +83,35 @@ pub fn hash_content(content: &str) -> u64 {
     hasher.finish()
 }
 
+/// Identifies the toolchain build, so cached results from an older (or
+/// newer) checker are never replayed. Combines the crate version with the
+/// size and modification time of the running executable.
+pub fn toolchain_fingerprint() -> u64 {
+    let mut hasher = DefaultHasher::new();
+    env!("CARGO_PKG_VERSION").hash(&mut hasher);
+    if let Ok(exe) = std::env::current_exe() {
+        if let Ok(meta) = std::fs::metadata(exe) {
+            meta.len().hash(&mut hasher);
+            if let Ok(modified) = meta.modified() {
+                modified.hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
+/// Cache key for one file: its own content, the content of every other file
+/// checked in the same run (imports are type-checked against them, so a
+/// signature change in a dependency must invalidate dependents), and the
+/// toolchain fingerprint.
+pub fn check_key(content: &str, project_hash: u64, fingerprint: u64) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    content.hash(&mut hasher);
+    project_hash.hash(&mut hasher);
+    fingerprint.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// Normalize a path to a stable string key.
 fn path_key(path: &Path) -> String {
     path.canonicalize()

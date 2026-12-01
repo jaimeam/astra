@@ -535,7 +535,7 @@ impl Formatter {
                 self.write(&value.to_string());
             }
             Expr::FloatLit { value, .. } => {
-                self.write(&format!("{}", value));
+                self.write(&format_float(*value));
             }
             Expr::BoolLit { value, .. } => {
                 self.write(if *value { "true" } else { "false" });
@@ -811,7 +811,7 @@ impl Formatter {
                 self.write(&value.to_string());
             }
             Pattern::FloatLit { value, .. } => {
-                self.write(&format!("{}", value));
+                self.write(&format_float(*value));
             }
             Pattern::BoolLit { value, .. } => {
                 self.write(if *value { "true" } else { "false" });
@@ -911,3 +911,15 @@ fn escape_string(s: &str) -> String {
 }
 #[cfg(test)]
 mod tests;
+
+/// Print a float literal so it reads back as a Float: `0.0`, not `0`.
+/// (`format!("{}", 0.0_f64)` yields `"0"`, which the lexer reads as an Int
+/// and the type checker then rejects in Float contexts.)
+fn format_float(value: f64) -> String {
+    let s = format!("{}", value);
+    if value.is_finite() && !s.contains('.') && !s.contains('e') && !s.contains("inf") {
+        format!("{}.0", s)
+    } else {
+        s
+    }
+}

@@ -70,6 +70,30 @@ impl Interpreter {
         })
     }
 
+    /// Find and parse the module named by `segments`: on disk first, then
+    /// the stdlib embedded in the binary (so `std.*` works from any install).
+    fn find_module(&self, segments: &[String]) -> Result<Option<Module>, RuntimeError> {
+        if let Some(path) = self.resolve_module_path(segments) {
+            return self.parse_module_file(&path).map(Some);
+        }
+        if segments.first().map(|s| s.as_str()) == Some("std") && segments.len() == 2 {
+            if let Some(src) = crate::stdlib::embedded_source(&segments[1]) {
+                let path = PathBuf::from(format!("stdlib/{}.astra", segments[1]));
+                let source_file =
+                    crate::parser::span::SourceFile::new(path.clone(), src.to_string());
+                let lexer = crate::parser::lexer::Lexer::new(&source_file);
+                let mut parser = crate::parser::parser::Parser::new(lexer, source_file.clone());
+                return parser.parse_module().map(Some).map_err(|_| {
+                    RuntimeError::new(
+                        "E4017",
+                        format!("Failed to parse module: {}", path.display()),
+                    )
+                });
+            }
+        }
+        Ok(None)
+    }
+
     /// Load an imported module by path segments
     pub(super) fn load_import(&mut self, segments: &[String]) -> Result<(), RuntimeError> {
         let module_key = segments.join(".");
@@ -85,12 +109,11 @@ impl Interpreter {
         }
         self.loading_modules.insert(module_key.clone());
 
-        let file_path = match self.resolve_module_path(segments) {
-            Some(p) => p,
-            None => return Ok(()), // Silently skip unresolvable imports for now
+        let Some(imported_module) = self.find_module(segments)? else {
+            // Unresolvable imports are reported by the type checker (E0011),
+            // which `astra run` consults before executing.
+            return Ok(());
         };
-
-        let imported_module = self.parse_module_file(&file_path)?;
 
         self.load_module(&imported_module)?;
         self.loading_modules.remove(&module_key);
@@ -179,6 +202,10 @@ impl Interpreter {
                     self.env.define(fn_def.name.clone(), closure);
                 }
                 Item::EnumDef(enum_def) => {
+                    for variant in &enum_def.variants {
+                        self.variant_enums
+                            .insert(variant.name.clone(), enum_def.name.clone());
+                    }
                     // Register variant constructors and nullary variant values
                     for variant in &enum_def.variants {
                         if let Some(names) = filter {
@@ -317,12 +344,9 @@ impl Interpreter {
         }
         self.loaded_modules.insert(module_key.clone());
 
-        let file_path = match self.resolve_module_path(segments) {
-            Some(p) => p,
-            None => return Ok(()),
+        let Some(imported_module) = self.find_module(segments)? else {
+            return Ok(());
         };
-
-        let imported_module = self.parse_module_file(&file_path)?;
 
         // Load ALL module definitions into a temporary child environment so that
         // internal dependencies between module functions are preserved.
