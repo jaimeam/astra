@@ -87,8 +87,9 @@ impl TypeChecker {
         for (name, span) in unused_modules {
             self.imports.push((name, span, false));
         }
+        let used_types = self.used_type_names.borrow().clone();
         for (name, span, used) in &self.imports {
-            if !*used {
+            if !*used && !used_types.contains(name) {
                 self.diagnostics.push(
                     Diagnostic::warning(error_codes::warnings::UNUSED_IMPORT)
                         .message(format!("Unused import `{}`", name))

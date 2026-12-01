@@ -36,11 +36,18 @@ fn format_type(ty: &Type) -> String {
             format!("({})", parts.join(", "))
         }
         Type::Record(fields) => {
+            // Keep diagnostics readable: large records are abbreviated.
+            const SHOWN: usize = 4;
             let parts: Vec<String> = fields
                 .iter()
+                .take(SHOWN)
                 .map(|(k, v)| format!("{}: {}", k, format_type(v)))
                 .collect();
-            format!("{{ {} }}", parts.join(", "))
+            if fields.len() > SHOWN {
+                format!("{{ {}, ... ({} fields) }}", parts.join(", "), fields.len())
+            } else {
+                format!("{{ {} }}", parts.join(", "))
+            }
         }
         Type::Function {
             params,
@@ -672,6 +679,8 @@ pub struct TypeChecker {
     unknown_types: RefCell<Vec<(String, Span)>>,
     /// Aliases currently being expanded (guards recursive type aliases)
     alias_stack: RefCell<Vec<String>>,
+    /// Type names referenced in annotations (marks type imports as used)
+    used_type_names: RefCell<HashSet<String>>,
     /// Whole-module imports: (display name, span, names they bring in)
     module_imports: Vec<(String, Span, Vec<String>)>,
     /// Unknown-type diagnostics already emitted (deduplication)
@@ -709,6 +718,7 @@ impl TypeChecker {
             alias_stack: RefCell::new(Vec::new()),
             reported_unknown_types: HashSet::new(),
             module_imports: Vec::new(),
+            used_type_names: RefCell::new(HashSet::new()),
         }
     }
 
@@ -1170,6 +1180,7 @@ impl TypeChecker {
                         if self.current_type_params.contains(name) && args.is_empty() {
                             return Type::TypeParam(name.clone());
                         }
+                        self.used_type_names.borrow_mut().insert(name.clone());
                         if let Some(type_def) = self.env.lookup_type(name).cloned() {
                             // Recursive alias: keep it nominal, expand lazily.
                             if self.alias_stack.borrow().contains(name) {

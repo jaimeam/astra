@@ -346,3 +346,30 @@ fn effects_inside_lambdas_count() {
         "E2001",
     );
 }
+
+#[test]
+fn type_only_import_counts_as_used() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("shapes.astra"),
+        "module shapes\n\ntype Point = { x: Int, y: Int }\n",
+    )
+    .unwrap();
+    let source = "module t\n\nimport shapes.{Point}\n\npublic fn origin() -> Point {\n  { x = 0, y = 0 }\n}\n";
+    let source_file = SourceFile::new(dir.path().join("t.astra"), source.to_string());
+    let lexer = Lexer::new(&source_file);
+    let mut parser = Parser::new(lexer, source_file.clone());
+    let module = parser.parse_module().expect("parse");
+    let mut checker = TypeChecker::new();
+    checker.add_search_path(dir.path().to_path_buf());
+    let result = checker.check_module(&module);
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert!(
+        !checker
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == "W0002"),
+        "type-only import should not be reported as unused"
+    );
+}

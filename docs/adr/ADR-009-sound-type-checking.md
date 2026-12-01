@@ -65,7 +65,8 @@ Everything the checker cannot determine *yet* is a type variable
   concatenates `Text` and `List`.
 - **Bindings** are immutable unless declared `let mut` (E1018).
 - **Unknown type names** are E1012 instead of becoming opaque named types.
-  Types must be imported (or defined) in the module that uses them.
+  A type is visible in a module if it is defined there or in a module
+  reachable through its imports; otherwise it must be imported.
 - **Imports** that cannot be resolved are E0011. Whole-module imports
   (`import a.b`) bring every item into scope unqualified, as the interpreter
   does.
