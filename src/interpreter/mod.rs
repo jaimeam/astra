@@ -82,6 +82,8 @@ pub struct Interpreter {
     call_stack: Vec<CallFrame>,
     /// Type definitions for invariant enforcement (P2.3)
     type_defs: HashMap<String, TypeDef>,
+    /// Variant name -> name of the enum that declares it (for trait dispatch)
+    variant_enums: HashMap<String, String>,
     /// Effect definitions (P6.2)
     effect_defs: HashMap<String, EffectDecl>,
     /// Trait implementations for method dispatch
@@ -107,6 +109,7 @@ impl Interpreter {
             loading_modules: std::collections::HashSet::new(),
             call_stack: Vec::new(),
             type_defs: HashMap::new(),
+            variant_enums: HashMap::new(),
             effect_defs: HashMap::new(),
             trait_impls: Vec::new(),
             async_fns: std::collections::HashSet::new(),

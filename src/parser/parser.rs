@@ -2195,9 +2195,9 @@ impl<'a> Parser<'a> {
                 Ok(module) => {
                     if let Some(Item::FnDef(f)) = module.items.first() {
                         if let Some(expr) = &f.body.expr {
-                            parts.push(StringPart::Expr(expr.clone()));
+                            parts.push(StringPart::Expr(Box::new(relocate_spans(expr, span))));
                         } else if let Some(Stmt::Expr { expr, .. }) = f.body.stmts.first() {
-                            parts.push(StringPart::Expr(expr.clone()));
+                            parts.push(StringPart::Expr(Box::new(relocate_spans(expr, span))));
                         }
                     }
                 }
@@ -2324,6 +2324,41 @@ impl<'a> Parser<'a> {
 }
 
 /// Process escape sequences in a string literal.
+/// Point every span inside an interpolated expression at the enclosing
+/// string literal. The expression is parsed from a synthetic source, so its
+/// own spans would otherwise refer to a non-existent `<interp>` file.
+fn relocate_spans(expr: &Expr, span: &Span) -> Expr {
+    fn walk(v: &mut serde_json::Value, span_json: &serde_json::Value) {
+        match v {
+            serde_json::Value::Object(map) => {
+                let is_span = map.contains_key("file")
+                    && map.contains_key("start")
+                    && map.contains_key("end")
+                    && map.contains_key("start_line");
+                if is_span {
+                    *v = span_json.clone();
+                    return;
+                }
+                for (_, child) in map.iter_mut() {
+                    walk(child, span_json);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for child in items {
+                    walk(child, span_json);
+                }
+            }
+            _ => {}
+        }
+    }
+    let (Ok(mut value), Ok(span_json)) = (serde_json::to_value(expr), serde_json::to_value(span))
+    else {
+        return expr.clone();
+    };
+    walk(&mut value, &span_json);
+    serde_json::from_value(value).unwrap_or_else(|_| expr.clone())
+}
+
 /// Returns Err with a description if an invalid escape sequence is found.
 fn unescape_string(s: &str) -> Result<String, (String, char)> {
     let mut result = String::with_capacity(s.len());

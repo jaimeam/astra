@@ -8,12 +8,12 @@ fn print_without_effect() -> Unit {
 }
 
 # ERROR: Missing effect declaration - using Fs without declaring
-fn read_without_effect() -> Text {
+fn read_without_effect() -> Result[Text, Text] {
   read_file("data.txt")
 }
 
 # ERROR: Missing effect declaration - using Net without declaring
-fn fetch_without_effect() -> Text {
+fn fetch_without_effect() -> Result[Text, Text] {
   http_get("https://example.com")
 }
 
@@ -28,7 +28,7 @@ fn time_without_effect() -> Int {
 }
 
 # ERROR: Missing effect declaration - using Env without declaring
-fn env_without_effect() -> Text {
+fn env_without_effect() -> Option[Text] {
   get_env("PATH")
 }
 

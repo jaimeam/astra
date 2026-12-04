@@ -74,7 +74,7 @@ public fn reduce[T](list: List[T], f: (T, T) -> T) -> Option[T]
   if len(list) == 0 {
     None
   } else {
-    let mut acc = list.head()
+    let mut acc = list.head().unwrap()
     let rest = list.tail()
     for x in rest {
       acc = f(acc, x)

@@ -129,7 +129,7 @@ fn nested_calls() -> Int {
 
 # Method calls type check
 fn method_call_types(text: Text) -> Int {
-  text.length()
+  text.len()
 }
 
 # Unit type

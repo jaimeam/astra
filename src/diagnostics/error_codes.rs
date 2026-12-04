@@ -33,6 +33,8 @@ pub mod types {
     pub const EXPECTED_RECORD: &str = "E1014";
     pub const EXPECTED_ENUM: &str = "E1015";
     pub const TRAIT_CONSTRAINT_NOT_SATISFIED: &str = "E1016";
+    pub const UNKNOWN_METHOD: &str = "E1017";
+    pub const ASSIGN_TO_IMMUTABLE: &str = "E1018";
 }
 
 /// Effect errors (E2xxx)

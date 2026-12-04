@@ -177,3 +177,23 @@ fn test_escape_string_function() {
     assert_eq!(escape_string("tab\there"), "tab\\there");
     assert_eq!(escape_string("back\\slash"), "back\\\\slash");
 }
+
+#[test]
+fn test_format_preserves_float_literals() {
+    // `0.0` must not be printed as `0`: that turns a Float into an Int and
+    // the program no longer type-checks (Int and Float don't mix in `<`).
+    let output = format_source(
+        "module example\n\nfn f(x: Float) -> Bool {\n  x > 0.0 and x < 2.0 and x != 1.5\n}\n",
+    );
+    assert!(output.contains("x > 0.0"), "got: {}", output);
+    assert!(output.contains("x < 2.0"), "got: {}", output);
+    assert!(output.contains("1.5"), "got: {}", output);
+}
+
+#[test]
+fn test_format_float_pattern_literal() {
+    let output = format_source(
+        "module example\n\nfn f(x: Float) -> Int {\n  match x {\n    0.0 => 0\n    _ => 1\n  }\n}\n",
+    );
+    assert!(output.contains("0.0 =>"), "got: {}", output);
+}

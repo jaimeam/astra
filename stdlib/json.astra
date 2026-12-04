@@ -13,7 +13,10 @@ public fn parse_int(s: Text) -> Result[Int, Text]
   if trimmed.len() == 0 {
     Err("empty string")
   } else {
-    Ok(to_int(trimmed))
+    match to_int(trimmed) {
+      Some(n) => Ok(n)
+      None => Err("not an integer: " + trimmed)
+    }
   }
 }
 
@@ -39,15 +42,16 @@ public fn escape(s: Text) -> Text
 ## v1.1: Parses a full JSON string into an Astra value.
 ## Objects become Records, arrays become Lists, strings become Text,
 ## numbers become Int or Float, booleans become Bool, null becomes None.
-public fn parse(s: Text) -> Result[Any, Text]
+## Note: malformed input currently raises a runtime error (E4xxx).
+public fn parse(s: Text) -> Result[Json, Text]
 {
-  json_parse(s)
+  Ok(json_parse(s))
 }
 
 ## v1.1: Converts any Astra value into a JSON string.
 ## Records become objects, Lists become arrays, Text becomes strings,
 ## Int/Float become numbers, Bool becomes booleans, None/Unit become null.
-public fn to_json(value: Any) -> Text
+public fn to_json(value: Json) -> Text
 {
   json_stringify(value)
 }

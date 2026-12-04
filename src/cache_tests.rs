@@ -73,3 +73,15 @@ fn test_cache_load_missing_file() {
     let cache = CheckCache::load(tmp.path());
     assert!(cache.files.is_empty());
 }
+
+#[test]
+fn test_check_key_changes_with_dependencies_and_toolchain() {
+    let base = check_key("module a", 1, 7);
+    assert_eq!(base, check_key("module a", 1, 7));
+    // Another file in the checked set changed (e.g. an imported signature).
+    assert_ne!(base, check_key("module a", 2, 7));
+    // Different checker build.
+    assert_ne!(base, check_key("module a", 1, 8));
+    // The file itself changed.
+    assert_ne!(base, check_key("module b", 1, 7));
+}

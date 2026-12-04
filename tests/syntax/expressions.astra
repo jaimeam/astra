@@ -62,7 +62,7 @@ fn nested_parens(x: Int) -> Int {
 
 # Method call on value
 fn method_example(text: Text) -> Int {
-  text.length()
+  text.len()
 }
 
 # Chained method calls

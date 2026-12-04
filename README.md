@@ -34,6 +34,10 @@ Plus the building blocks you'd expect:
 LLM generates code -> astra check -> JSON errors with fix suggestions -> LLM applies fixes -> repeat until passing
 ```
 
+A passing `astra check` is meant to be trustworthy: the checker mirrors the
+runtime's types exactly (no silent "unknown" types), and `astra run` refuses
+to execute a program that fails it. See [ADR-009](docs/adr/ADR-009-sound-type-checking.md).
+
 ## Quick Start
 
 ```bash
@@ -185,7 +189,7 @@ astra/
 ## Known Limitations (v1.0)
 
 - **Interpreted only** — Tree-walking interpreter. Adequate for scripts and tools, not for compute-heavy workloads. See [docs/performance.md](docs/performance.md).
-- **Traits are runtime-dispatched** — The type checker validates trait impl blocks, but trait method calls are resolved at runtime.
+- **Traits are runtime-dispatched** — The type checker resolves trait method calls on concrete types and checks their signatures, but dispatch happens at runtime and trait bounds are not yet used to type method calls inside generic bodies.
 - **No debugger** — Use `println`, `assert`/`assert_eq`, and `test` blocks for debugging.
 - **Async/await not yet functional** — Syntax is reserved for v1.1.
 - **Package manager not yet functional** — `astra pkg` exists but resolution is not implemented until v1.1.

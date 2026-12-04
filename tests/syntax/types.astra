@@ -76,7 +76,7 @@ fn positive_use(n: PositiveInt) -> Int {
 }
 
 type NonEmptyText = Text
-  invariant self.length() > 0
+  invariant self.len() > 0
 
 fn non_empty_use(s: NonEmptyText) -> Text {
   s

@@ -18,14 +18,14 @@ public fn is_match(pattern: Text, text: Text) -> Bool
 ## - start: the start index of the match
 ## - end: the end index of the match
 ## - groups: a list of captured groups (Option[Text] for each group)
-public fn find(pattern: Text, text: Text) -> Option[Any]
+public fn find(pattern: Text, text: Text) -> Option[Json]
 {
   regex_match(pattern, text)
 }
 
 ## Finds all non-overlapping matches of a regex pattern in the text.
 ## Returns a list of { matched, start, end } records.
-public fn find_all(pattern: Text, text: Text) -> List[Any]
+public fn find_all(pattern: Text, text: Text) -> List[Json]
 {
   regex_find_all(pattern, text)
 }

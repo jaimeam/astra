@@ -749,12 +749,15 @@ module example
 import std.math
 
 fn main() -> Int {
-  let _m = math
-  0
+  clamp(5, 0, 3)
 }
 "#;
     let result = check_module(source);
-    assert!(result.is_ok(), "imported module name should be resolvable");
+    assert!(
+        result.is_ok(),
+        "a whole-module import brings its functions into scope: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -765,12 +768,15 @@ module example
 import std.math as M
 
 fn main() -> Int {
-  let _m = M
-  0
+  abs_val(-3)
 }
 "#;
     let result = check_module(source);
-    assert!(result.is_ok(), "import alias should be resolvable");
+    assert!(
+        result.is_ok(),
+        "an aliased import brings its functions into scope: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -816,13 +822,13 @@ fn test_generic_return_type_inference() {
     let source = r#"
 module example
 
-fn first[T](items: List[T]) -> T {
-  items
+fn first[T](items: List[T], fallback: T) -> T {
+  items.get(0).unwrap_or(fallback)
 }
 
 fn main() -> Int {
   let nums = [1, 2, 3]
-  first(nums)
+  first(nums, 0)
 }
 "#;
     let result = check_module(source);
@@ -1357,7 +1363,7 @@ fn test_read_file_signature() {
     let source = r#"
 module example
 
-fn load(path: Text) -> Text effects(Fs) {
+fn load(path: Text) -> Result[Text, Text] effects(Fs) {
   read_file(path)
 }
 "#;
@@ -1381,7 +1387,7 @@ fn test_http_get_signature() {
     let source = r#"
 module example
 
-fn fetch(url: Text) -> Text effects(Net) {
+fn fetch(url: Text) -> Result[Text, Text] effects(Net) {
   http_get(url)
 }
 "#;
@@ -1393,7 +1399,7 @@ fn test_http_post_signature() {
     let source = r#"
 module example
 
-fn send(url: Text, body: Text) -> Text effects(Net) {
+fn send(url: Text, body: Text) -> Result[Text, Text] effects(Net) {
   http_post(url, body)
 }
 "#;
@@ -1458,17 +1464,45 @@ fn test_interpreter_typechecker_builtin_sync() {
     // This test ensures every function dispatched in the interpreter has a
     // corresponding entry in the type checker (ADR-005).
     let interp_src = include_str!("../interpreter/mod.rs");
-    let tc_src = include_str!("mod.rs");
-
     let interp_builtins = extract_interpreter_builtins(interp_src);
-    let tc_builtins = extract_typechecker_builtins(tc_src);
+    assert!(
+        !interp_builtins.is_empty(),
+        "failed to extract interpreter builtins"
+    );
 
     let mut missing: Vec<&str> = Vec::new();
     for name in &interp_builtins {
-        if !tc_builtins.contains(name) {
+        let known = super::builtins::BUILTIN_FUNCTIONS.contains(&name.as_str())
+            || matches!(name.as_str(), "Some" | "Ok" | "Err");
+        if !known {
             missing.push(name);
         }
     }
+
+    // Every listed builtin must have a real signature: either a fixed one
+    // in `simple_builtin_sig` or an overload rule in `check_builtin_call`.
+    let overloaded = [
+        "assert_eq",
+        "len",
+        "to_int",
+        "to_float",
+        "abs",
+        "min",
+        "max",
+        "pow",
+    ];
+    let mut checker = TypeChecker::new();
+    let mut unsigned: Vec<&str> = Vec::new();
+    for name in super::builtins::BUILTIN_FUNCTIONS {
+        if checker.simple_builtin_sig(name).is_none() && !overloaded.contains(name) {
+            unsigned.push(name);
+        }
+    }
+    assert!(
+        unsigned.is_empty(),
+        "Builtins without a type signature: {}",
+        unsigned.join(", ")
+    );
 
     assert!(
         missing.is_empty(),
@@ -1515,49 +1549,6 @@ fn extract_interpreter_builtins(src: &str) -> Vec<String> {
                 {
                     names.push(name.to_string());
                 }
-            }
-        }
-    }
-    names
-}
-
-/// Extract builtin identifiers from the type checker's Expr::Ident match.
-/// Looks for quoted strings in the builtin recognition block.
-fn extract_typechecker_builtins(src: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    // Find the block starting with: // Built-in constructors and effects
-    // and ending at the `_ =>` fallthrough
-    let mut in_ident_match = false;
-    for line in src.lines() {
-        let trimmed = line.trim();
-        if trimmed.contains("Built-in constructors and effects") {
-            in_ident_match = true;
-            continue;
-        }
-        if !in_ident_match {
-            continue;
-        }
-        // When we hit the _ => fallthrough, we're done
-        if trimmed.starts_with("_ =>") || trimmed.starts_with("_ =") {
-            break;
-        }
-        // Extract quoted names from lines like: "name" | "name2" => ...
-        // or "name" => Type::Function { ... }
-        let mut rest = trimmed;
-        while let Some(start) = rest.find('"') {
-            rest = &rest[start + 1..];
-            if let Some(end) = rest.find('"') {
-                let name = &rest[..end];
-                // Filter out non-identifier strings and effect module names
-                // Effect modules (Console, Fs, Net, Clock, Rand, Env) and
-                // collection modules (Map, Set) are not callable builtins
-                let effect_modules = ["Console", "Fs", "Net", "Clock", "Rand", "Env", "Map", "Set"];
-                if !name.is_empty() && !name.contains(' ') && !effect_modules.contains(&name) {
-                    names.push(name.to_string());
-                }
-                rest = &rest[end + 1..];
-            } else {
-                break;
             }
         }
     }
