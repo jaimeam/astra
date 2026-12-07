@@ -1,6 +1,7 @@
 //! Runtime value types for the Astra interpreter.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::parser::ast::*;
 
@@ -26,7 +27,7 @@ pub enum Value {
     /// string value a `Text` happens to hold. See ADR-008.
     Effect(String),
     /// Record value
-    Record(HashMap<String, Value>),
+    Record(Rc<HashMap<String, Value>>),
     /// Enum variant
     Variant {
         name: String,
@@ -36,7 +37,7 @@ pub enum Value {
     Closure {
         name: Option<String>,
         params: Vec<String>,
-        body: ClosureBody,
+        body: Rc<ClosureBody>,
         env: Environment,
     },
     /// Option::Some
@@ -48,13 +49,13 @@ pub enum Value {
     /// Result::Err
     Err(Box<Value>),
     /// List of values
-    List(Vec<Value>),
+    List(Rc<Vec<Value>>),
     /// Tuple of values
-    Tuple(Vec<Value>),
+    Tuple(Rc<Vec<Value>>),
     /// Map of key-value pairs
-    Map(Vec<(Value, Value)>),
+    Map(Rc<Vec<(Value, Value)>>),
     /// Set of unique values
-    Set(Vec<Value>),
+    Set(Rc<Vec<Value>>),
     /// Variant constructor for multi-field enums
     VariantConstructor {
         name: String,

@@ -15,6 +15,7 @@ pub mod value;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use crate::parser::ast::*;
 
@@ -322,7 +323,7 @@ impl Interpreter {
                             return match (start, end) {
                                 (Value::Int(s), Value::Int(e)) => {
                                     let items: Vec<Value> = (s..e).map(Value::Int).collect();
-                                    Ok(Value::List(items))
+                                    Ok(Value::List(Rc::new(items)))
                                 }
                                 _ => Err(RuntimeError::type_mismatch("(Int, Int)", "other")),
                             };
@@ -760,7 +761,7 @@ impl Interpreter {
                     let value = self.eval_expr(value_expr)?;
                     field_values.insert(name.clone(), value);
                 }
-                Ok(Value::Record(field_values))
+                Ok(Value::Record(Rc::new(field_values)))
             }
 
             // Field access
@@ -809,7 +810,7 @@ impl Interpreter {
                 for elem in elements {
                     values.push(self.eval_expr(elem)?);
                 }
-                Ok(Value::List(values))
+                Ok(Value::List(Rc::new(values)))
             }
 
             // Tuple literal
@@ -818,7 +819,7 @@ impl Interpreter {
                 for elem in elements {
                     values.push(self.eval_expr(elem)?);
                 }
-                Ok(Value::Tuple(values))
+                Ok(Value::Tuple(Rc::new(values)))
             }
 
             // Map literal
@@ -829,7 +830,7 @@ impl Interpreter {
                     let val = self.eval_expr(v)?;
                     pairs.push((key, val));
                 }
-                Ok(Value::Map(sorted_map_from(pairs)))
+                Ok(Value::Map(Rc::new(sorted_map_from(pairs))))
             }
 
             // Lambda expression
@@ -838,11 +839,11 @@ impl Interpreter {
                 Ok(Value::Closure {
                     name: None,
                     params: param_names,
-                    body: ClosureBody {
+                    body: Rc::new(ClosureBody {
                         block: (**body).clone(),
                         requires: Vec::new(),
                         ensures: Vec::new(),
-                    },
+                    }),
                     env: self.env.clone(),
                 })
             }
@@ -858,7 +859,7 @@ impl Interpreter {
                 let iter_val = self.eval_expr(iter)?;
                 match iter_val {
                     Value::List(items) => {
-                        'for_loop: for item in &items {
+                        'for_loop: for item in items.iter() {
                             // E8: If there's a destructuring pattern, match it
                             if let Some(pat) = pattern {
                                 if let Some(bindings) = match_pattern(pat, item) {
@@ -970,7 +971,7 @@ impl Interpreter {
                     (Value::Int(s), Value::Int(e)) => {
                         let range_end = if *inclusive { *e + 1 } else { *e };
                         let items: Vec<Value> = (*s..range_end).map(Value::Int).collect();
-                        Ok(Value::List(items))
+                        Ok(Value::List(Rc::new(items)))
                     }
                     _ => Err(RuntimeError::type_mismatch(
                         "Int",
@@ -1242,7 +1243,7 @@ impl Interpreter {
             // List concatenation
             (BinaryOp::Add, Value::List(a), Value::List(b)) => {
                 let mut result = a.clone();
-                result.extend(b.clone());
+                Rc::make_mut(&mut result).extend(b.iter().cloned());
                 Ok(Value::List(result))
             }
 
@@ -1295,7 +1296,7 @@ impl Interpreter {
                     }
                     Ok(Value::Variant {
                         name,
-                        data: Some(Box::new(Value::Record(fields))),
+                        data: Some(Box::new(Value::Record(Rc::new(fields)))),
                     })
                 }
             }

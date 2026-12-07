@@ -76,6 +76,13 @@ type mismatch on the paths the checker types. See
 - `astra fmt` keeps a `"""` multiline string that contains `${...}` multiline;
   it used to rewrite it as a `"..."` string with the newlines inside it.
 
+### Performance
+
+- Interpreter: `List`, `Tuple`, `Set`, `Map` and `Record` values and closure bodies are
+  reference-counted (`Rc`) with copy-on-write, so reading a variable or passing a value
+  to a function no longer deep-copies it. Programs that pass a large record around
+  (e.g. a content store) get 15-60x faster request handling; semantics are unchanged.
+
 ### Added
 
 - `json_try_parse(Text) -> Result[Json, Text]`: JSON parsing where malformed

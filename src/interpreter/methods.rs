@@ -4,6 +4,7 @@
 //! higher-order methods, and trait dispatch.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::error::{check_arity, RuntimeError};
 use super::regex::{regex_find_all, regex_is_match, regex_match, regex_replace, regex_split};
@@ -229,9 +230,9 @@ impl Interpreter {
                                 (Value::Text(key), Value::Text(val))
                             })
                             .collect();
-                        (path.to_string(), Value::Map(sorted_map(pairs)))
+                        (path.to_string(), Value::Map(Rc::new(sorted_map(pairs))))
                     } else {
-                        (full_url.clone(), Value::Map(Vec::new()))
+                        (full_url.clone(), Value::Map(Rc::new(Vec::new())))
                     };
 
                     // Extract headers
@@ -256,8 +257,11 @@ impl Interpreter {
                         m.insert("path".to_string(), Value::Text(path_str));
                         m.insert("body".to_string(), Value::Text(body_buf));
                         m.insert("query".to_string(), query_map);
-                        m.insert("headers".to_string(), Value::Map(sorted_map(headers_map)));
-                        m
+                        m.insert(
+                            "headers".to_string(),
+                            Value::Map(Rc::new(sorted_map(headers_map))),
+                        );
+                        Rc::new(m)
                     });
 
                     let response_val = self.call_function(handler.clone(), vec![req_record]);
@@ -277,7 +281,7 @@ impl Interpreter {
                                 .with_status_code(tiny_http::StatusCode(status_code));
 
                             if let Some(Value::Map(headers)) = fields.get("headers") {
-                                for (k, v) in headers {
+                                for (k, v) in headers.iter() {
                                     if let (Value::Text(hk), Value::Text(hv)) = (k, v) {
                                         if let Ok(header) = tiny_http::Header::from_bytes(
                                             hk.as_bytes(),
@@ -410,7 +414,7 @@ impl Interpreter {
             }
             "args" => {
                 let args_vec: Vec<Value> = env_cap.args().into_iter().map(Value::Text).collect();
-                Ok(Value::List(args_vec))
+                Ok(Value::List(Rc::new(args_vec)))
             }
             _ => Err(RuntimeError::unknown_method("Env", method)),
         }
@@ -481,11 +485,11 @@ impl Interpreter {
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
         match method {
-            "new" => Ok(Value::Map(Vec::new())),
+            "new" => Ok(Value::Map(Rc::new(Vec::new()))),
             "from" => {
                 if let Some(Value::List(pairs)) = args.into_iter().next() {
                     let mut entries = Vec::new();
-                    for pair in pairs {
+                    for pair in pairs.iter() {
                         match pair {
                             Value::Tuple(ref elems) if elems.len() == 2 => {
                                 entries.push((elems[0].clone(), elems[1].clone()));
@@ -498,7 +502,7 @@ impl Interpreter {
                             }
                         }
                     }
-                    Ok(Value::Map(sorted_map_from(entries)))
+                    Ok(Value::Map(Rc::new(sorted_map_from(entries))))
                 } else {
                     Err(RuntimeError::type_mismatch("List", "other"))
                 }
@@ -514,10 +518,12 @@ impl Interpreter {
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
         match method {
-            "new" => Ok(Value::Set(Vec::new())),
+            "new" => Ok(Value::Set(Rc::new(Vec::new()))),
             "from" => {
                 if let Some(Value::List(items)) = args.into_iter().next() {
-                    Ok(Value::Set(sorted_set_from(items)))
+                    Ok(Value::Set(Rc::new(sorted_set_from(Rc::unwrap_or_clone(
+                        items,
+                    )))))
                 } else {
                     Err(RuntimeError::type_mismatch("List", "other"))
                 }
@@ -596,7 +602,7 @@ impl Interpreter {
         for item in items {
             result.push(self.call_function(func.clone(), vec![item.clone()])?);
         }
-        Ok(Value::List(result))
+        Ok(Value::List(Rc::new(result)))
     }
 
     fn ho_list_filter(&mut self, items: &[Value], args: Vec<Value>) -> Result<Value, RuntimeError> {
@@ -612,7 +618,7 @@ impl Interpreter {
                 other => return Err(RuntimeError::type_mismatch("Bool", &format!("{:?}", other))),
             }
         }
-        Ok(Value::List(result))
+        Ok(Value::List(Rc::new(result)))
     }
 
     fn ho_list_fold(&mut self, items: &[Value], args: Vec<Value>) -> Result<Value, RuntimeError> {
@@ -675,11 +681,11 @@ impl Interpreter {
         let mut result = Vec::new();
         for item in items {
             match self.call_function(func.clone(), vec![item.clone()])? {
-                Value::List(inner) => result.extend(inner),
+                Value::List(inner) => result.extend(inner.iter().cloned()),
                 other => return Err(RuntimeError::type_mismatch("List", &format!("{:?}", other))),
             }
         }
-        Ok(Value::List(result))
+        Ok(Value::List(Rc::new(result)))
     }
 
     fn ho_list_find(&mut self, items: &[Value], args: Vec<Value>) -> Result<Value, RuntimeError> {
@@ -808,7 +814,7 @@ impl Interpreter {
             (Value::List(items), "push") => {
                 if let Some(val) = args.into_iter().next() {
                     let mut new_items = items.clone();
-                    new_items.push(val);
+                    Rc::make_mut(&mut new_items).push(val);
                     Ok(Value::List(new_items))
                 } else {
                     Err(RuntimeError::arity_mismatch(1, 0))
@@ -820,7 +826,7 @@ impl Interpreter {
                         let idx = *idx as usize;
                         if idx < items.len() {
                             let mut new_items = items.clone();
-                            new_items[idx] = args[1].clone();
+                            Rc::make_mut(&mut new_items)[idx] = args[1].clone();
                             Ok(Value::List(new_items))
                         } else {
                             Err(RuntimeError::new(
@@ -845,7 +851,7 @@ impl Interpreter {
             (Value::List(items), "concat") => {
                 if let Some(Value::List(other)) = args.first() {
                     let mut new_items = items.clone();
-                    new_items.extend(other.clone());
+                    Rc::make_mut(&mut new_items).extend(other.iter().cloned());
                     Ok(Value::List(new_items))
                 } else {
                     Err(RuntimeError::type_mismatch("List", "other"))
@@ -854,26 +860,28 @@ impl Interpreter {
             // P3.1: tail, reverse, sort
             (Value::List(items), "tail") => {
                 if items.is_empty() {
-                    Ok(Value::List(vec![]))
+                    Ok(Value::List(Rc::new(vec![])))
                 } else {
-                    Ok(Value::List(items[1..].to_vec()))
+                    Ok(Value::List(Rc::new(items[1..].to_vec())))
                 }
             }
             (Value::List(items), "reverse") => {
                 let mut rev = items.clone();
-                rev.reverse();
+                Rc::make_mut(&mut rev).reverse();
                 Ok(Value::List(rev))
             }
             (Value::List(items), "sort") => {
                 let mut sorted = items.clone();
-                sorted.sort_by(compare_values);
+                Rc::make_mut(&mut sorted).sort_by(compare_values);
                 Ok(Value::List(sorted))
             }
             // P3.2: take, drop, slice, enumerate, zip
             (Value::List(items), "take") => {
                 if let Some(Value::Int(n)) = args.first() {
                     let n = (*n).max(0) as usize;
-                    Ok(Value::List(items.iter().take(n).cloned().collect()))
+                    Ok(Value::List(
+                        items.iter().take(n).cloned().collect::<Vec<_>>().into(),
+                    ))
                 } else {
                     Err(RuntimeError::type_mismatch("Int", "other"))
                 }
@@ -881,7 +889,9 @@ impl Interpreter {
             (Value::List(items), "drop") => {
                 if let Some(Value::Int(n)) = args.first() {
                     let n = (*n).max(0) as usize;
-                    Ok(Value::List(items.iter().skip(n).cloned().collect()))
+                    Ok(Value::List(
+                        items.iter().skip(n).cloned().collect::<Vec<_>>().into(),
+                    ))
                 } else {
                     Err(RuntimeError::type_mismatch("Int", "other"))
                 }
@@ -895,9 +905,9 @@ impl Interpreter {
                         let end = (*end).max(0) as usize;
                         let end = end.min(items.len());
                         if start <= end {
-                            Ok(Value::List(items[start..end].to_vec()))
+                            Ok(Value::List(Rc::new(items[start..end].to_vec())))
                         } else {
-                            Ok(Value::List(vec![]))
+                            Ok(Value::List(Rc::new(vec![])))
                         }
                     } else {
                         Err(RuntimeError::type_mismatch("(Int, Int)", "other"))
@@ -914,10 +924,10 @@ impl Interpreter {
                         let mut fields = HashMap::new();
                         fields.insert("index".to_string(), Value::Int(i as i64));
                         fields.insert("value".to_string(), v.clone());
-                        Value::Record(fields)
+                        Value::Record(Rc::new(fields))
                     })
                     .collect();
-                Ok(Value::List(pairs))
+                Ok(Value::List(Rc::new(pairs)))
             }
             (Value::List(items), "zip") => {
                 if let Some(Value::List(other)) = args.first() {
@@ -928,10 +938,10 @@ impl Interpreter {
                             let mut fields = HashMap::new();
                             fields.insert("first".to_string(), a.clone());
                             fields.insert("second".to_string(), b.clone());
-                            Value::Record(fields)
+                            Value::Record(Rc::new(fields))
                         })
                         .collect();
-                    Ok(Value::List(pairs))
+                    Ok(Value::List(Rc::new(pairs)))
                 } else {
                     Err(RuntimeError::type_mismatch("List", "other"))
                 }
@@ -969,7 +979,7 @@ impl Interpreter {
                         .split(delimiter.as_str())
                         .map(|p| Value::Text(p.to_string()))
                         .collect();
-                    Ok(Value::List(parts))
+                    Ok(Value::List(Rc::new(parts)))
                 } else {
                     Err(RuntimeError::type_mismatch("Text", "other"))
                 }
@@ -989,7 +999,7 @@ impl Interpreter {
             }
             (Value::Text(s), "chars") => {
                 let chars: Vec<Value> = s.chars().map(|c| Value::Text(c.to_string())).collect();
-                Ok(Value::List(chars))
+                Ok(Value::List(Rc::new(chars)))
             }
             // P3.3: join, repeat, index_of, substring
             (Value::Text(s), "repeat") => {
@@ -1108,31 +1118,31 @@ impl Interpreter {
             }
             (Value::Map(entries), "keys") => {
                 let keys: Vec<Value> = entries.iter().map(|(k, _)| k.clone()).collect();
-                Ok(Value::List(keys))
+                Ok(Value::List(Rc::new(keys)))
             }
             (Value::Map(entries), "values") => {
                 let vals: Vec<Value> = entries.iter().map(|(_, v)| v.clone()).collect();
-                Ok(Value::List(vals))
+                Ok(Value::List(Rc::new(vals)))
             }
             (Value::Map(entries), "entries") => {
                 let pairs: Vec<Value> = entries
                     .iter()
-                    .map(|(k, v)| Value::Tuple(vec![k.clone(), v.clone()]))
+                    .map(|(k, v)| Value::Tuple(Rc::new(vec![k.clone(), v.clone()])))
                     .collect();
-                Ok(Value::List(pairs))
+                Ok(Value::List(Rc::new(pairs)))
             }
             (Value::Map(entries), "set") => {
                 if args.len() == 2 {
                     let key = args[0].clone();
                     let val = args[1].clone();
-                    Ok(Value::Map(map_set(entries, key, val)))
+                    Ok(Value::Map(Rc::new(map_set(entries, key, val))))
                 } else {
                     Err(RuntimeError::arity_mismatch(2, args.len()))
                 }
             }
             (Value::Map(entries), "remove") => {
                 if let Some(key) = args.first() {
-                    Ok(Value::Map(map_remove(entries, key)))
+                    Ok(Value::Map(Rc::new(map_remove(entries, key))))
                 } else {
                     Err(RuntimeError::arity_mismatch(1, 0))
                 }
@@ -1150,14 +1160,14 @@ impl Interpreter {
             }
             (Value::Set(elements), "add") => {
                 if let Some(val) = args.into_iter().next() {
-                    Ok(Value::Set(set_add(elements, val)))
+                    Ok(Value::Set(Rc::new(set_add(elements, val))))
                 } else {
                     Err(RuntimeError::arity_mismatch(1, 0))
                 }
             }
             (Value::Set(elements), "remove") => {
                 if let Some(val) = args.first() {
-                    Ok(Value::Set(set_remove(elements, val)))
+                    Ok(Value::Set(Rc::new(set_remove(elements, val))))
                 } else {
                     Err(RuntimeError::arity_mismatch(1, 0))
                 }
@@ -1166,8 +1176,8 @@ impl Interpreter {
             (Value::Set(elements), "union") => {
                 if let Some(Value::Set(other)) = args.first() {
                     let mut result = elements.clone();
-                    for item in other {
-                        result = set_add(&result, item.clone());
+                    for item in other.iter() {
+                        result = Rc::new(set_add(&result, item.clone()));
                     }
                     Ok(Value::Set(result))
                 } else {
@@ -1181,7 +1191,7 @@ impl Interpreter {
                         .filter(|e| set_contains(other, e))
                         .cloned()
                         .collect();
-                    Ok(Value::Set(result))
+                    Ok(Value::Set(Rc::new(result)))
                 } else {
                     Err(RuntimeError::type_mismatch("Set", "other"))
                 }
@@ -1304,7 +1314,7 @@ fn http_request_from_value(value: &Value) -> Result<super::HttpRequest, RuntimeE
     let headers = match fields.get("headers") {
         Some(Value::Map(entries)) => {
             let mut out = Vec::with_capacity(entries.len());
-            for (k, v) in entries {
+            for (k, v) in entries.iter() {
                 match (k, v) {
                     (Value::Text(k), Value::Text(v)) => out.push((k.clone(), v.clone())),
                     _ => {
@@ -1347,9 +1357,9 @@ fn http_response_to_value(resp: super::HttpResponse) -> Value {
     let headers = sorted_text_map(resp.headers);
     let mut m = std::collections::HashMap::new();
     m.insert("status".to_string(), Value::Int(resp.status));
-    m.insert("headers".to_string(), Value::Map(headers));
+    m.insert("headers".to_string(), Value::Map(Rc::new(headers)));
     m.insert("body".to_string(), Value::Text(resp.body));
-    Value::Record(m)
+    Value::Record(Rc::new(m))
 }
 
 /// Build a map value from pairs. Map values are sorted vectors (lookups use

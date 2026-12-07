@@ -1,6 +1,7 @@
 //! Module loading and resolution for the Astra interpreter.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use crate::parser::ast::*;
 
@@ -188,11 +189,11 @@ impl Interpreter {
                     let closure = Value::Closure {
                         name: Some(fn_def.name.clone()),
                         params,
-                        body: ClosureBody {
+                        body: Rc::new(ClosureBody {
                             block: body_block,
                             requires: fn_def.requires.clone(),
                             ensures: fn_def.ensures.clone(),
-                        },
+                        }),
                         env: Environment::new(), // Will use global env at call time
                     };
                     // v1.1: Track async functions
@@ -249,11 +250,11 @@ impl Interpreter {
                         let closure = Value::Closure {
                             name: Some(method.name.clone()),
                             params,
-                            body: ClosureBody {
+                            body: Rc::new(ClosureBody {
                                 block: method.body.clone(),
                                 requires: method.requires.clone(),
                                 ensures: method.ensures.clone(),
-                            },
+                            }),
                             env: Environment::new(),
                         };
                         // Register with qualified name for backward compat

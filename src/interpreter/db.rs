@@ -172,7 +172,7 @@ fn row_to_value(row: DbRow) -> Value {
         .rev()
         .map(|(name, cell)| (Value::Text(name), cell_to_value(cell)))
         .collect();
-    Value::Map(super::value::sorted_map_from(pairs))
+    Value::Map(std::rc::Rc::new(super::value::sorted_map_from(pairs)))
 }
 
 /// Read the `(sql, params)` arguments of `Db.exec` / `Db.query`.
@@ -231,7 +231,9 @@ impl Interpreter {
             "query" => {
                 let (sql, params) = sql_and_params(&args)?;
                 Ok(result_value(db.query(&sql, &params), |rows| {
-                    Value::List(rows.into_iter().map(row_to_value).collect())
+                    Value::List(std::rc::Rc::new(
+                        rows.into_iter().map(row_to_value).collect(),
+                    ))
                 }))
             }
             _ => Err(RuntimeError::unknown_method("Db", method)),

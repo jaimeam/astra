@@ -1,6 +1,7 @@
 //! Regular expression support for Astra values.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::error::RuntimeError;
 use super::value::Value;
@@ -33,9 +34,9 @@ pub(super) fn regex_match(pattern: &str, text: &str) -> Result<Value, RuntimeErr
                     None => Value::None,
                 })
                 .collect();
-            fields.insert("groups".to_string(), Value::List(groups));
+            fields.insert("groups".to_string(), Value::List(Rc::new(groups)));
 
-            Ok(Value::Some(Box::new(Value::Record(fields))))
+            Ok(Value::Some(Box::new(Value::Record(Rc::new(fields)))))
         }
         None => Ok(Value::None),
     }
@@ -53,11 +54,11 @@ pub(super) fn regex_find_all(pattern: &str, text: &str) -> Result<Value, Runtime
             fields.insert("matched".to_string(), Value::Text(m.as_str().to_string()));
             fields.insert("start".to_string(), Value::Int(m.start() as i64));
             fields.insert("end".to_string(), Value::Int(m.end() as i64));
-            Value::Record(fields)
+            Value::Record(Rc::new(fields))
         })
         .collect();
 
-    Ok(Value::List(matches))
+    Ok(Value::List(Rc::new(matches)))
 }
 
 /// Replace all matches of a regex pattern in a string
@@ -79,7 +80,7 @@ pub(super) fn regex_split(pattern: &str, text: &str) -> Result<Value, RuntimeErr
 
     let parts: Vec<Value> = re.split(text).map(|s| Value::Text(s.to_string())).collect();
 
-    Ok(Value::List(parts))
+    Ok(Value::List(Rc::new(parts)))
 }
 
 /// Check if a regex pattern matches a string (returns Bool)

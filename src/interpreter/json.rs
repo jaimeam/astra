@@ -2,6 +2,7 @@
 
 use super::error::RuntimeError;
 use super::value::{format_value, sorted_map_from, Value};
+use std::rc::Rc;
 
 /// Parse a JSON string into an Astra Value
 pub(super) fn json_parse_value(input: &str) -> Result<Value, RuntimeError> {
@@ -273,7 +274,7 @@ fn json_parse_object(input: &str, depth: usize) -> Result<(Value, &str), Runtime
     let mut entries: Vec<(Value, Value)> = Vec::new();
 
     if let Some(stripped) = rest.strip_prefix('}') {
-        return Ok((Value::Map(entries), stripped));
+        return Ok((Value::Map(Rc::new(entries)), stripped));
     }
 
     loop {
@@ -314,7 +315,7 @@ fn json_parse_object(input: &str, depth: usize) -> Result<(Value, &str), Runtime
         }
     }
 
-    Ok((Value::Map(sorted_map_from(entries)), rest))
+    Ok((Value::Map(Rc::new(sorted_map_from(entries))), rest))
 }
 
 fn json_parse_array(input: &str, depth: usize) -> Result<(Value, &str), RuntimeError> {
@@ -323,7 +324,7 @@ fn json_parse_array(input: &str, depth: usize) -> Result<(Value, &str), RuntimeE
     let mut elements = Vec::new();
 
     if let Some(stripped) = rest.strip_prefix(']') {
-        return Ok((Value::List(elements), stripped));
+        return Ok((Value::List(Rc::new(elements)), stripped));
     }
 
     loop {
@@ -344,7 +345,7 @@ fn json_parse_array(input: &str, depth: usize) -> Result<(Value, &str), RuntimeE
         }
     }
 
-    Ok((Value::List(elements), rest))
+    Ok((Value::List(Rc::new(elements)), rest))
 }
 
 fn json_parse_bool(input: &str) -> Result<(Value, &str), RuntimeError> {
@@ -490,10 +491,10 @@ mod tests {
 
     #[test]
     fn stringify_escapes_quotes_and_backslashes_in_keys() {
-        let map = Value::Map(vec![(
+        let map = Value::Map(std::rc::Rc::new(vec![(
             Value::Text("a\"b\\c\u{1}".to_string()),
             Value::Text("x\u{7}".to_string()),
-        )]);
+        )]));
         assert_eq!(json_stringify_value(&map), r#"{"a\"b\\c\u0001":"x\u0007"}"#);
     }
 
@@ -528,7 +529,7 @@ mod tests {
 
     #[test]
     fn kind_matches_stringify_for_non_json_values() {
-        let rec = Value::Record(std::collections::HashMap::new());
+        let rec = Value::Record(std::rc::Rc::new(std::collections::HashMap::new()));
         assert_eq!(json_kind_of(&rec), "object");
         assert_eq!(json_kind_of(&Value::Some(Box::new(Value::Int(1)))), "int");
         assert_eq!(json_kind_of(&Value::Unit), "null");
