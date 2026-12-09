@@ -1,6 +1,6 @@
 use super::*;
 use crate::diagnostics::Span;
-use crate::parser::ast::{Expr, NodeId};
+use crate::parser::ast::{Expr, Item, NodeId};
 
 fn dummy_span() -> Span {
     Span::new(std::path::PathBuf::from("test.astra"), 0, 0, 1, 1, 1, 1)
@@ -232,4 +232,34 @@ fn test_module_search_dirs_include_ancestors_and_src() {
     assert!(dirs.contains(&root.join("src/a")));
     assert!(dirs.contains(&root.join("src")));
     assert!(dirs.contains(&root));
+}
+
+#[test]
+fn test_nested_module_test_block_can_call_imports() {
+    // `astra test` on src/user/progress.astra, which imports quiz.scoring:
+    // the test body must see the import just like the module body does.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("astra.toml"), "[package]\nname = \"t\"\n").unwrap();
+    std::fs::create_dir_all(dir.path().join("src/quiz")).unwrap();
+    std::fs::create_dir_all(dir.path().join("src/user")).unwrap();
+    std::fs::write(
+        dir.path().join("src/quiz/scoring.astra"),
+        "module quiz.scoring\n\npublic fn bonus() -> Int {\n  50\n}\n",
+    )
+    .unwrap();
+    let path = dir.path().join("src/user/progress.astra");
+    let source = "module user.progress\n\nimport quiz.scoring.{bonus}\n\ntest \"bonus\" {\n  assert_eq(bonus(), 50)\n}\n";
+    std::fs::write(&path, source).unwrap();
+
+    let file = SourceFile::new(path.clone(), source.to_string());
+    let module = AstraParser::new(Lexer::new(&file), file.clone())
+        .parse_module()
+        .unwrap();
+    let Some(Item::Test(test)) = module.items.last() else {
+        panic!("expected a test block");
+    };
+    let mut interpreter = Interpreter::with_capabilities(build_test_capabilities(&test.using));
+    configure_search_paths(&mut interpreter, path.parent());
+    interpreter.load_module(&module).unwrap();
+    interpreter.eval_block(&test.body).unwrap();
 }
