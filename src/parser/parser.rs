@@ -1231,7 +1231,7 @@ impl<'a> Parser<'a> {
                 self.advance();
                 // Check for string interpolation: "${...}"
                 if crate::parser::lexer::find_interp_start(&value).is_some() {
-                    self.parse_string_interp(&value, &token.span)
+                    self.parse_string_interp(&value, &token.span, false)
                 } else {
                     match unescape_string(&value) {
                         Ok(unescaped) => Ok(Expr::TextLit {
@@ -1254,7 +1254,7 @@ impl<'a> Parser<'a> {
                 let dedented = dedent_multiline_string(&raw);
                 // Check for string interpolation: "${...}"
                 if crate::parser::lexer::find_interp_start(&dedented).is_some() {
-                    self.parse_string_interp(&dedented, &token.span)
+                    self.parse_string_interp(&dedented, &token.span, true)
                 } else {
                     match unescape_string(&dedented) {
                         Ok(unescaped) => Ok(Expr::TextLit {
@@ -2162,7 +2162,12 @@ impl<'a> Parser<'a> {
             .build()
     }
 
-    fn parse_string_interp(&mut self, raw: &str, span: &Span) -> Result<Expr, Diagnostic> {
+    fn parse_string_interp(
+        &mut self,
+        raw: &str,
+        span: &Span,
+        multiline: bool,
+    ) -> Result<Expr, Diagnostic> {
         let mut parts = Vec::new();
         let mut remaining = raw;
 
@@ -2249,6 +2254,7 @@ impl<'a> Parser<'a> {
             id: NodeId::new(),
             span: span.clone(),
             parts,
+            multiline,
         })
     }
 

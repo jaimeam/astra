@@ -248,3 +248,40 @@ fn test_format_bare_return_keeps_next_line_separate() {
     assert!(output.contains("  return\n  g()\n"), "got: {}", output);
     assert_eq!(format_source(&output), output);
 }
+
+/// Evaluate `main() -> Text` of a module, to check formatting preserves values.
+fn eval_main(source: &str) -> String {
+    let source_file = SourceFile::new(PathBuf::from("test.astra"), source.to_string());
+    let module = Parser::new(Lexer::new(&source_file), source_file.clone())
+        .parse_module()
+        .expect("parse failed");
+    match crate::interpreter::Interpreter::new().eval_module(&module) {
+        Ok(crate::interpreter::Value::Text(s)) => s,
+        other => panic!("expected Text, got {:?}", other),
+    }
+}
+
+#[test]
+fn test_format_keeps_multiline_interpolated_string_multiline() {
+    let src = "module example\n\nfn main() -> Text {\n  let name = \"w\"\n  \"\"\"\n    hello ${name}\n      indented\n    bye\n    \"\"\"\n}\n";
+    let output = format_source(src);
+    assert!(
+        output.contains("  \"\"\"\n    hello ${name}\n      indented\n    bye\n  \"\"\"\n"),
+        "got: {}",
+        output
+    );
+    assert_eq!(format_source(&output), output);
+    assert_eq!(eval_main(&output), eval_main(src));
+}
+
+#[test]
+fn test_format_multiline_interpolated_string_preserves_value() {
+    // Blank lines, a trailing newline, escapes, a literal `${`, and runs of
+    // quotes that must never form a closing `"""`.
+    let src = "module example\n\nfn main() -> Text {\n  let x = 1\n  \"\"\"\n    a \\\"\\\"\\\"\\\" ${x} \"\"\n\n    \\t\\\\ \\${x} ${x + 1}\n\n  \"\"\"\n}\n";
+    let output = format_source(src);
+    assert!(output.contains("  \"\"\"\n    a "), "got: {}", output);
+    assert!(!output.contains("\"\"\"\" "), "got: {}", output);
+    assert_eq!(format_source(&output), output);
+    assert_eq!(eval_main(&output), eval_main(src));
+}

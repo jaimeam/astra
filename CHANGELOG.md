@@ -59,6 +59,8 @@ type mismatch on the paths the checker types. See
   it used to treat the path as a test-name filter and scan the whole current
   directory (usually reporting 0 tests). Non-path arguments still filter by
   name; a missing `*.astra` argument is an error.
+- `astra fmt` keeps a `"""` multiline string that contains `${...}` multiline;
+  it used to rewrite it as a `"..."` string with the newlines inside it.
 
 ### Added
 

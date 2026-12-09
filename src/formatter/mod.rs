@@ -734,6 +734,11 @@ impl Formatter {
             Expr::Continue { .. } => {
                 self.write("continue");
             }
+            Expr::StringInterp {
+                parts,
+                multiline: true,
+                ..
+            } => self.format_multiline_interp(parts),
             Expr::StringInterp { parts, .. } => {
                 self.write("\"");
                 for part in parts {
@@ -866,6 +871,37 @@ impl Formatter {
 
     // Helper methods
 
+    /// Print an interpolated `"""` string as a `"""` block: content lines one
+    /// level deeper than the closing `"""`, which the parser's dedent strips.
+    fn format_multiline_interp(&mut self, parts: &[StringPart]) {
+        let mut body = String::new();
+        for part in parts {
+            match part {
+                StringPart::Literal(s) => body.push_str(&escape_multiline_string(s)),
+                StringPart::Expr(expr) => {
+                    let outer = std::mem::take(&mut self.output);
+                    self.format_expr(expr);
+                    let expr_text = std::mem::replace(&mut self.output, outer);
+                    body.push_str("${");
+                    body.push_str(&expr_text);
+                    body.push('}');
+                }
+            }
+        }
+        let indent = self.config.indent.repeat(self.indent_level);
+        let inner = format!("{}{}", indent, self.config.indent);
+        self.write("\"\"\"\n");
+        for line in body.split('\n') {
+            if !line.is_empty() {
+                self.write(&inner);
+                self.write(line);
+            }
+            self.write("\n");
+        }
+        self.write(&indent);
+        self.write("\"\"\"");
+    }
+
     fn write(&mut self, s: &str) {
         self.output.push_str(s);
     }
@@ -912,6 +948,26 @@ fn escape_string(s: &str) -> String {
     }
     result
 }
+/// Escape text for the body of a `"""` string: like [`escape_string`], but
+/// newlines stay real newlines and a `"` is escaped only where it would be
+/// the third `"` character in a row, so the body never contains `"""` (the
+/// lexer ends a multiline string at the first `"""`, escaped or not).
+fn escape_multiline_string(s: &str) -> String {
+    let mut result = String::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if result.ends_with("\"\"") => result.push_str("\\\""),
+            '$' if chars.peek() == Some(&'{') => result.push_str("\\$"),
+            '\\' => result.push_str("\\\\"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            c => result.push(c),
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests;
 

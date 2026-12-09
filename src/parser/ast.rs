@@ -503,6 +503,9 @@ pub enum Expr {
         id: NodeId,
         span: Span,
         parts: Vec<StringPart>,
+        /// Written as a `"""` multiline string (the formatter keeps it so).
+        #[serde(default)]
+        multiline: bool,
     },
 
     // Range expression (e.g., `0..10` or `0..=10`)
