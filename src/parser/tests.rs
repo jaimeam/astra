@@ -216,3 +216,27 @@ test "simple test" {
         panic!("expected test block");
     }
 }
+
+#[test]
+fn test_bare_return_does_not_take_next_line_as_value() {
+    use crate::parser::ast::{Item, Stmt};
+    let source = "module m\n\nfn f() {\n  return\n  g()\n}\n\nfn h() -> Int {\n  return 1\n}\n";
+    let module = parse_source(source, &PathBuf::from("test.astra")).expect("parses");
+    let Item::FnDef(f) = &module.items[0] else {
+        panic!("expected fn")
+    };
+    assert!(
+        matches!(f.body.stmts.first(), Some(Stmt::Return { value: None, .. })),
+        "bare `return` must not absorb the next line: {:?}",
+        f.body
+    );
+    // `g()` is a separate statement or the block's tail expression.
+    assert!(f.body.stmts.len() == 2 || f.body.expr.is_some());
+    let Item::FnDef(h) = &module.items[1] else {
+        panic!("expected fn")
+    };
+    assert!(matches!(
+        h.body.stmts.first(),
+        Some(Stmt::Return { value: Some(_), .. })
+    ));
+}

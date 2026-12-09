@@ -920,11 +920,20 @@ impl<'a> Parser<'a> {
             })
         } else if self.check(TokenKind::Return) {
             self.advance();
-            let value = if self.check(TokenKind::RBrace) {
-                None
-            } else {
-                Some(Box::new(self.parse_expr()?))
-            };
+            // The value must start on the same line as `return`: a bare
+            // `return` is a complete statement, not `return <next line>`.
+            let next = self.current_span();
+            if self.check(TokenKind::RBrace)
+                || self.check(TokenKind::Eof)
+                || next.start_line > start_span.end_line
+            {
+                return Ok(Stmt::Return {
+                    id: NodeId::new(),
+                    span: start_span,
+                    value: None,
+                });
+            }
+            let value = Some(Box::new(self.parse_expr()?));
 
             let end_span = self.current_span();
             Ok(Stmt::Return {

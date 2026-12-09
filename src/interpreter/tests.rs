@@ -1870,6 +1870,29 @@ fn main() -> Text {
 }
 
 #[test]
+fn test_bare_return_ends_statement() {
+    // A bare `return` followed by a statement on the next line returns
+    // without evaluating that statement.
+    let source = r#"
+module example
+fn stop() {
+  return
+  assert(false)
+}
+fn main() -> Text {
+  stop()
+  "returned"
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(
+        matches!(result, Value::Text(ref s) if s == "returned"),
+        "got {:?}",
+        result
+    );
+}
+
+#[test]
 fn test_return_fallthrough() {
     let source = r#"
 module example

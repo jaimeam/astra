@@ -49,6 +49,9 @@ type mismatch on the paths the checker types. See
 - `\$` now escapes interpolation as documented: `"\${x}"` is the text `${x}`
   (it printed `\` followed by the value of `x`). `astra fmt` keeps escapes in
   interpolated strings (it wrote `\\`, `\t`, `\n` back unescaped).
+- A bare `return` alone on its line is a complete statement. It used to take
+  the next line as its value (`return` + newline + `f()` ran `return f()`).
+  A return value must now start on the same line as `return`.
 
 ### Added
 

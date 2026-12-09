@@ -194,6 +194,9 @@ LetPatternStmt ::= 'let' Pattern [ ':' TypeExpr ] '=' Expr
 ReturnStmt     ::= 'return' [ Expr ]
 ```
 
+The value of `return` must start on the same line as `return`. A `return`
+alone on its line is a bare `return`; the next line is a new statement.
+
 ### Local Function Definition
 
 ```ebnf

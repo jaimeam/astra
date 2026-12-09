@@ -253,3 +253,13 @@ test "?else return propagates early" {
   assert_eq(parse_or_negative("21"), 42)
   assert_eq(parse_or_negative("x"), -1)
 }
+
+# A bare `return` is a complete statement; the next line is not its value
+fn bare_return_stops() {
+  return
+  assert(false)
+}
+
+test "bare return does not swallow the next line" {
+  bare_return_stops()
+}

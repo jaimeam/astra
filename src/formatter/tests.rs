@@ -240,3 +240,11 @@ fn test_format_escaped_dollar_round_trips() {
     assert!(output.contains(r#""\${x}""#), "got: {}", output);
     assert_eq!(format_source(&output), output);
 }
+
+#[test]
+fn test_format_bare_return_keeps_next_line_separate() {
+    let src = "module example\n\nfn f() {\n  return\n  g()\n}\n";
+    let output = format_source(src);
+    assert!(output.contains("  return\n  g()\n"), "got: {}", output);
+    assert_eq!(format_source(&output), output);
+}
