@@ -143,7 +143,7 @@ let words = "hello world".split_pattern("\\s+")
 |---------|-------------|
 | `astra run <file>` | Execute an Astra program |
 | `astra check [files...]` | Parse + typecheck + lint |
-| `astra test [filter]` | Run tests deterministically |
+| `astra test [path\|filter]` | Run tests deterministically (a file, a directory, or tests whose name matches) |
 | `astra fmt [files...]` | Format files canonically |
 | `astra fix [files...]` | Auto-apply diagnostic suggestions |
 | `astra explain <code>` | Explain an error code |

@@ -581,7 +581,7 @@ For LLMs: When you receive an error, look at:
 |---------|-------------|
 | `astra run <file>` | Execute an Astra program |
 | `astra check [files...]` | Type-check without running |
-| `astra test [filter]` | Run tests deterministically |
+| `astra test [path\|filter]` | Run tests deterministically (a file, a directory, or tests whose name matches) |
 | `astra fmt [files...]` | Format code canonically |
 | `astra fix [files...]` | Auto-apply diagnostic suggestions |
 | `astra explain <code>` | Explain an error code (e.g., `astra explain E1001`) |

@@ -4,7 +4,7 @@
 
 use clap::{Parser, Subcommand};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::interpreter::{
     Capabilities, ClockCapability, ConsoleCapability, EnvCapability, FixedClock, FsCapability,
@@ -59,8 +59,8 @@ pub enum Command {
 
     /// Run tests
     Test {
-        /// Filter tests by name
-        #[arg()]
+        /// File or directory to test, or a filter on test names
+        #[arg(value_name = "PATH|FILTER")]
         filter: Option<String>,
 
         /// Random seed for deterministic tests
@@ -732,9 +732,25 @@ fn run_test(
 ) -> Result<(), Box<dyn std::error::Error>> {
     use crate::parser::ast::Item;
 
-    // Find all .astra files in current directory
-    let current_dir = std::env::current_dir()?;
-    let files = walkdir(&current_dir)?;
+    // `astra test <path>` runs the tests of that file or directory; any other
+    // argument filters tests by name. A missing `.astra` file is an error,
+    // not a name filter that silently matches nothing.
+    let (root, filter) = match filter {
+        Some(arg) if Path::new(arg).exists() => (std::fs::canonicalize(arg)?, None),
+        Some(arg) if arg.ends_with(".astra") => {
+            return Err(format!(
+                "no such file: {} (`astra test` takes a file, a directory, or a test-name filter)",
+                arg
+            )
+            .into());
+        }
+        _ => (std::env::current_dir()?, filter),
+    };
+    let files = if root.is_file() {
+        vec![root]
+    } else {
+        walkdir(&root)?
+    };
     let astra_files: Vec<_> = files
         .into_iter()
         .filter(|p| p.extension().is_some_and(|ext| ext == "astra"))

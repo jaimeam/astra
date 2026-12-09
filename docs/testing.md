@@ -65,6 +65,10 @@ cargo run -- test examples/fibonacci.astra
 cargo run -- test "add"
 ```
 
+An argument that names an existing file or directory runs only the tests found
+there; any other argument filters tests by name. A `*.astra` argument that does
+not exist is an error rather than a filter that matches nothing.
+
 A file that fails to parse cannot have its tests run, so `astra test` names it
 and exits non-zero even if every test it did run passed.
 

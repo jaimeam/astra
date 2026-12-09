@@ -55,6 +55,10 @@ type mismatch on the paths the checker types. See
 - `astra test` fails (exit 1) and names the file when a discovered `.astra` file
   does not parse; it used to skip the file and could report "0 failed" with
   exit 0. `--json` output lists such files under `parse_errors`.
+- `astra test <path>` runs the tests of that file or directory, as documented;
+  it used to treat the path as a test-name filter and scan the whole current
+  directory (usually reporting 0 tests). Non-path arguments still filter by
+  name; a missing `*.astra` argument is an error.
 
 ### Added
 
