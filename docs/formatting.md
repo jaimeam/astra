@@ -190,7 +190,7 @@ if condition {
 ```astra
 # One import per line
 import std.collections.List
-import std.text.{format, join}
+import std.string.{pad_left, pad_right}
 import myproject.utils as Utils
 
 # Grouped by source (stdlib, external, internal)

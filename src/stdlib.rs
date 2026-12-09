@@ -23,3 +23,7 @@ pub fn embedded_source(name: &str) -> Option<&'static str> {
     };
     Some(src)
 }
+
+#[cfg(test)]
+#[path = "stdlib_tests.rs"]
+mod tests;

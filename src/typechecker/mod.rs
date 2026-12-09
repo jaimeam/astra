@@ -622,7 +622,7 @@ enum MatchTypeKind {
 }
 
 /// Known standard library module names (must correspond to stdlib/*.astra files)
-const KNOWN_STDLIB_MODULES: &[&str] = &[
+pub(crate) const KNOWN_STDLIB_MODULES: &[&str] = &[
     "collections",
     "core",
     "datetime",
