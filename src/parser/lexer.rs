@@ -97,10 +97,7 @@ pub enum TokenKind {
     #[token(r#"""""#, priority = 4, callback = multiline_string_callback)]
     MultilineTextLit(String),
 
-    #[regex(r#""([^"\\]|\\.)*""#, |lex| {
-        let s = lex.slice();
-        Some(s[1..s.len()-1].to_string())
-    })]
+    #[token("\"", text_literal_callback)]
     TextLit(String),
 
     // Identifiers (note: single underscore is handled as Underscore token, not Ident)
@@ -210,6 +207,70 @@ fn multiline_string_callback(lex: &mut logos::Lexer<TokenKind>) -> Option<String
     } else {
         None // unterminated — logos will report an error token
     }
+}
+
+/// Callback for lexing `"..."` string literals. String literals inside a
+/// `${...}` interpolation are part of the token, so `"${f("x")}"` is one
+/// literal. If that scan fails (malformed interpolation), fall back to ending
+/// at the first unescaped `"` so the parser reports the interpolation error.
+fn text_literal_callback(lex: &mut logos::Lexer<TokenKind>) -> Option<String> {
+    let remainder = lex.remainder();
+    let len = text_literal_len(remainder).or_else(|| {
+        let mut chars = remainder.char_indices();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '"' => return Some(i),
+                '\\' => {
+                    chars.next();
+                }
+                _ => {}
+            }
+        }
+        None
+    })?;
+    let content = remainder[..len].to_string();
+    lex.bump(len + 1); // content + closing quote
+    Some(content)
+}
+
+/// Byte length of a string literal body: `s` starts just after the opening
+/// `"`; the result is the offset of the closing `"`. Each `${...}` is skipped
+/// as a whole (see [`interp_expr_len`]). `\$` does not stop `${` from opening
+/// an interpolation, matching how the parser splits literals.
+pub(crate) fn text_literal_len(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => return Some(i),
+            b'\\' if b.get(i + 1) == Some(&b'$') => i += 1,
+            b'\\' => i += 2,
+            b'$' if b.get(i + 1) == Some(&b'{') => i += 2 + interp_expr_len(&s[i + 2..])? + 1,
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Byte length of an interpolated expression: `s` starts just after `${`;
+/// the result is the offset of the matching `}`. Braces and quotes inside
+/// nested string literals do not count.
+pub(crate) fn interp_expr_len(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'{' => depth += 1,
+            b'}' if depth == 0 => return Some(i),
+            b'}' => depth -= 1,
+            b'"' => i += 1 + text_literal_len(&s[i + 1..])?,
+            b'\\' => i += 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// A token with its span

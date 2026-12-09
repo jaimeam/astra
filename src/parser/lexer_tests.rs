@@ -119,3 +119,27 @@ fn test_range_tokens() {
         ]
     );
 }
+
+#[test]
+fn test_string_literal_inside_interpolation_is_one_token() {
+    assert_eq!(
+        lex(r#""${f("x")}" "a ${g("}", "\"")} b""#),
+        vec![
+            TokenKind::TextLit(r#"${f("x")}"#.to_string()),
+            TokenKind::TextLit(r#"a ${g("}", "\"")} b"#.to_string()),
+        ]
+    );
+}
+
+#[test]
+fn test_malformed_interpolation_falls_back_to_first_quote() {
+    // Unbalanced `${` keeps the old token boundary so the parser can report
+    // "Unclosed string interpolation" instead of a lexer error.
+    assert_eq!(
+        lex(r#""${" x"#),
+        vec![
+            TokenKind::TextLit("${".to_string()),
+            TokenKind::Ident("x".to_string())
+        ]
+    );
+}

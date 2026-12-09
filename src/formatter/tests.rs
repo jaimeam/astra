@@ -212,3 +212,16 @@ fn test_format_try_else_return_is_block_form() {
     );
     assert_eq!(format_source(&output), output);
 }
+
+#[test]
+fn test_format_string_literal_inside_interpolation_round_trips() {
+    let src =
+        "module example\n\nfn f(xs: List[Text]) -> Text {\n  \"${xs.join(\",\")} ${\"}\"}\"\n}\n";
+    let output = format_source(src);
+    assert!(
+        output.contains(r#""${xs.join(",")} ${"}"}""#),
+        "got: {}",
+        output
+    );
+    assert_eq!(format_source(&output), output);
+}

@@ -2173,33 +2173,18 @@ impl<'a> Parser<'a> {
                 }
             }
 
-            // Find the matching closing brace
+            // Find the matching closing brace, skipping nested string literals
             let expr_start = dollar_pos + 2;
-            let mut brace_depth = 1;
-            let mut end_pos = expr_start;
-            let chars: Vec<char> = remaining[expr_start..].chars().collect();
-            for ch in &chars {
-                match ch {
-                    '{' => brace_depth += 1,
-                    '}' => {
-                        brace_depth -= 1;
-                        if brace_depth == 0 {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                end_pos += ch.len_utf8();
-            }
-
-            if brace_depth != 0 {
+            let Some(expr_len) = crate::parser::lexer::interp_expr_len(&remaining[expr_start..])
+            else {
                 return Err(Diagnostic::error(
                     crate::diagnostics::error_codes::syntax::UNEXPECTED_TOKEN,
                 )
                 .message("Unclosed string interpolation: missing '}'")
                 .span(span.clone())
                 .build());
-            }
+            };
+            let end_pos = expr_start + expr_len;
 
             let expr_str = &remaining[expr_start..end_pos];
             // Parse the expression string

@@ -44,6 +44,8 @@ type mismatch on the paths the checker types. See
 - `x ?else return e` (documented in the README and ADR-003) now parses, as
   shorthand for `x ?else { return e }`. README's regex example used a
   non-existent `import std.regex { ... }` form; it now uses `import std.regex.{...}`.
+- String literals inside `${...}` interpolation (`"${xs.join(",")}"`) no longer
+  end the enclosing string early.
 
 ### Added
 

@@ -376,6 +376,9 @@ InterpolatedString ::= '"' { TextSegment | '${' Expr '}' } '"'
                       | '"""' { TextSegment | '${' Expr '}' } '"""'
 ```
 
+The expression inside `${...}` may itself contain string literals, including
+ones with braces, escapes or their own interpolation: `"${xs.join(", ")}"`.
+
 Multiline strings (`"""..."""`) are automatically dedented: the first line (if
 empty) and last line (if whitespace-only) are stripped, then the minimum common
 leading whitespace is removed from all remaining lines.

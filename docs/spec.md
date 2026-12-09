@@ -210,6 +210,7 @@ return value
 let name = "world"
 let greeting = "Hello, ${name}!"
 let computed = "sum = ${a + b}"
+let joined = "items: ${xs.join(", ")}"   ## string literals allowed inside ${...}
 ```
 
 Escape sequences: `\n`, `\r`, `\t`, `\\`, `\"`, `\0`, `\$`

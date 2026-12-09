@@ -1,0 +1,29 @@
+module test_runtime_strings
+
+fn wrap(s: Text) -> Text {
+  "[" + s + "]"
+}
+
+test "string literals inside interpolation" {
+  let xs = ["a", "b", "c"]
+  assert_eq("${xs.join(",")}", "a,b,c")
+  assert_eq("<${wrap("x")}>", "<[x]>")
+}
+
+test "braces, quotes and escapes in interpolated literals" {
+  assert_eq("${wrap("}")}${wrap("{")}", "[}][{]")
+  assert_eq("${wrap("\"q\"")}", "[\"q\"]")
+  assert_eq("${wrap("a\nb")}", "[a\nb]")
+}
+
+test "nested interpolation" {
+  assert_eq("${wrap("in ${wrap("deep")} out")}", "[in [deep] out]")
+}
+
+test "multiline string with literal in interpolation" {
+  let xs = ["a", "b"]
+  let s = """
+    ${xs.join("-")}
+    """
+  assert_eq(s, "a-b")
+}

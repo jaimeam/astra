@@ -1808,6 +1808,26 @@ fn main() -> Text {
     assert!(matches!(result, Value::Text(ref s) if s == "1 + 2 = 3"));
 }
 
+#[test]
+fn test_string_interp_with_string_literals() {
+    // String literals inside `${...}`, including quotes, braces and escapes
+    // in them and nested interpolation.
+    let source = r#"
+module example
+fn wrap(s: Text) -> Text { "[" + s + "]" }
+fn main() -> Text {
+  let xs = ["a", "b"]
+  "${xs.join(",")}|${wrap("}")}${wrap("{")}|${wrap("\"q\"")}|${wrap("in ${wrap("deep")}")}|${wrap("t\tx")}"
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(
+        matches!(result, Value::Text(ref s) if s == "a,b|[}][{]|[\"q\"]|[in [deep]]|[t\tx]"),
+        "got {:?}",
+        result
+    );
+}
+
 // === P1.10: return statement ===
 
 #[test]
