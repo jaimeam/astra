@@ -52,6 +52,9 @@ type mismatch on the paths the checker types. See
 - A bare `return` alone on its line is a complete statement. It used to take
   the next line as its value (`return` + newline + `f()` ran `return f()`).
   A return value must now start on the same line as `return`.
+- `astra test` fails (exit 1) and names the file when a discovered `.astra` file
+  does not parse; it used to skip the file and could report "0 failed" with
+  exit 0. `--json` output lists such files under `parse_errors`.
 
 ### Added
 

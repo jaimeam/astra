@@ -65,6 +65,9 @@ cargo run -- test examples/fibonacci.astra
 cargo run -- test "add"
 ```
 
+A file that fails to parse cannot have its tests run, so `astra test` names it
+and exits non-zero even if every test it did run passed.
+
 ## Testing Pure Functions
 
 Pure functions (no effects) are the simplest to test — no setup, no mocking:

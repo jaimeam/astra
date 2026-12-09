@@ -743,9 +743,13 @@ fn run_test(
     let mut total_tests = 0;
     let mut passed = 0;
     let mut failed = 0;
+    // Files that failed to parse: their tests cannot even be counted, so the
+    // run must not report success.
+    let mut unparsed_files: Vec<String> = Vec::new();
 
     // P4/P6: Collect results for JSON output
     let mut json_results: Vec<String> = Vec::new();
+    let mut json_errors: Vec<String> = Vec::new();
 
     for path in astra_files {
         let source = std::fs::read_to_string(&path)
@@ -758,9 +762,20 @@ fn run_test(
         let module = match parser.parse_module() {
             Ok(m) => m,
             Err(e) => {
-                if !json {
-                    eprintln!("Parse error in {:?}:\n{}", path, e.format_text(&source));
+                if json {
+                    json_errors.push(format!(
+                        "{{\"file\":{},\"error\":{}}}",
+                        json_escape(&path.display().to_string()),
+                        json_escape(&e.format_text(&source))
+                    ));
+                } else {
+                    eprintln!(
+                        "Parse error in {}:\n{}",
+                        path.display(),
+                        e.format_text(&source)
+                    );
                 }
+                unparsed_files.push(path.display().to_string());
                 continue;
             }
         };
@@ -947,20 +962,28 @@ fn run_test(
 
     if json {
         println!(
-            "{{\"total\":{},\"passed\":{},\"failed\":{},\"results\":[{}]}}",
+            "{{\"total\":{},\"passed\":{},\"failed\":{},\"results\":[{}],\"parse_errors\":[{}]}}",
             total_tests,
             passed,
             failed,
-            json_results.join(",")
+            json_results.join(","),
+            json_errors.join(",")
         );
     } else {
         println!(
             "\n{} tests: {} passed, {} failed",
             total_tests, passed, failed
         );
+        if !unparsed_files.is_empty() {
+            eprintln!(
+                "error: {} file(s) failed to parse, their tests were not run: {}",
+                unparsed_files.len(),
+                unparsed_files.join(", ")
+            );
+        }
     }
 
-    if failed > 0 {
+    if failed > 0 || !unparsed_files.is_empty() {
         std::process::exit(1);
     }
 
