@@ -235,17 +235,31 @@ fn text_literal_callback(lex: &mut logos::Lexer<TokenKind>) -> Option<String> {
 
 /// Byte length of a string literal body: `s` starts just after the opening
 /// `"`; the result is the offset of the closing `"`. Each `${...}` is skipped
-/// as a whole (see [`interp_expr_len`]). `\$` does not stop `${` from opening
-/// an interpolation, matching how the parser splits literals.
+/// as a whole (see [`interp_expr_len`]). An escaped `\$` is plain text, so
+/// `\${` does not open an interpolation (see [`find_interp_start`]).
 pub(crate) fn text_literal_len(s: &str) -> Option<usize> {
     let b = s.as_bytes();
     let mut i = 0;
     while i < b.len() {
         match b[i] {
             b'"' => return Some(i),
-            b'\\' if b.get(i + 1) == Some(&b'$') => i += 1,
             b'\\' => i += 2,
             b'$' if b.get(i + 1) == Some(&b'{') => i += 2 + interp_expr_len(&s[i + 2..])? + 1,
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Byte offset of the first `${` in a raw (still escaped) string literal body
+/// that opens an interpolation. A `$` written as the escape `\$` does not.
+pub(crate) fn find_interp_start(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'$' if b.get(i + 1) == Some(&b'{') => return Some(i),
             _ => i += 1,
         }
     }

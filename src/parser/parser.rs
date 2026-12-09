@@ -1221,7 +1221,7 @@ impl<'a> Parser<'a> {
                 let value = s.clone();
                 self.advance();
                 // Check for string interpolation: "${...}"
-                if value.contains("${") {
+                if crate::parser::lexer::find_interp_start(&value).is_some() {
                     self.parse_string_interp(&value, &token.span)
                 } else {
                     match unescape_string(&value) {
@@ -1244,7 +1244,7 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let dedented = dedent_multiline_string(&raw);
                 // Check for string interpolation: "${...}"
-                if dedented.contains("${") {
+                if crate::parser::lexer::find_interp_start(&dedented).is_some() {
                     self.parse_string_interp(&dedented, &token.span)
                 } else {
                     match unescape_string(&dedented) {
@@ -2157,7 +2157,7 @@ impl<'a> Parser<'a> {
         let mut parts = Vec::new();
         let mut remaining = raw;
 
-        while let Some(dollar_pos) = remaining.find("${") {
+        while let Some(dollar_pos) = crate::parser::lexer::find_interp_start(remaining) {
             // Add literal part before ${
             if dollar_pos > 0 {
                 match unescape_string(&remaining[..dollar_pos]) {

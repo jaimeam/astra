@@ -738,7 +738,7 @@ impl Formatter {
                 self.write("\"");
                 for part in parts {
                     match part {
-                        StringPart::Literal(s) => self.write(&s.replace('"', "\\\"")),
+                        StringPart::Literal(s) => self.write(&escape_string(s)),
                         StringPart::Expr(expr) => {
                             self.write("${");
                             self.format_expr(expr);
@@ -897,8 +897,11 @@ impl Default for Formatter {
 
 fn escape_string(s: &str) -> String {
     let mut result = String::new();
-    for c in s.chars() {
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
         match c {
+            // A literal `${` must not read back as an interpolation.
+            '$' if chars.peek() == Some(&'{') => result.push_str("\\$"),
             '"' => result.push_str("\\\""),
             '\\' => result.push_str("\\\\"),
             '\n' => result.push_str("\\n"),

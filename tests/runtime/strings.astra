@@ -27,3 +27,11 @@ test "multiline string with literal in interpolation" {
     """
   assert_eq(s, "a-b")
 }
+
+test "escaped dollar is literal text" {
+  let x = 5
+  assert_eq("\${x}", "$" + "{x}")
+  assert_eq("\${x} ${x}", "$" + "{x} 5")
+  assert_eq("\\${x}", "\\5")
+  assert_eq("\${" + "x}", "$" + "{x}")
+}

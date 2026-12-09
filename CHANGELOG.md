@@ -46,6 +46,9 @@ type mismatch on the paths the checker types. See
   non-existent `import std.regex { ... }` form; it now uses `import std.regex.{...}`.
 - String literals inside `${...}` interpolation (`"${xs.join(",")}"`) no longer
   end the enclosing string early.
+- `\$` now escapes interpolation as documented: `"\${x}"` is the text `${x}`
+  (it printed `\` followed by the value of `x`). `astra fmt` keeps escapes in
+  interpolated strings (it wrote `\\`, `\t`, `\n` back unescaped).
 
 ### Added
 

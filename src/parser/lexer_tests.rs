@@ -143,3 +143,22 @@ fn test_malformed_interpolation_falls_back_to_first_quote() {
         ]
     );
 }
+
+#[test]
+fn test_escaped_dollar_does_not_open_interpolation() {
+    // `\${` is literal text: the `"` after it closes the literal, so the
+    // `+ x +` between the two literals is code, not part of a `${...}`.
+    assert_eq!(
+        lex(r#""\${" + x + "}""#),
+        vec![
+            TokenKind::TextLit(r"\${".to_string()),
+            TokenKind::Plus,
+            TokenKind::Ident("x".to_string()),
+            TokenKind::Plus,
+            TokenKind::TextLit("}".to_string()),
+        ]
+    );
+    assert_eq!(find_interp_start(r"\${x} ${y}"), Some(6));
+    assert_eq!(find_interp_start(r"\\${x}"), Some(2));
+    assert_eq!(find_interp_start(r"\${x}"), None);
+}

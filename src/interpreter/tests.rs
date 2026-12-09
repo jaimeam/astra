@@ -1828,6 +1828,27 @@ fn main() -> Text {
     );
 }
 
+#[test]
+fn test_escaped_dollar_is_literal_text() {
+    // `\$` escapes interpolation; `\\` before `${` is an escaped backslash
+    // and the interpolation still happens.
+    let source = r#"
+module example
+fn main() -> Text {
+  let x = 5
+  "\${x}|${x}|\\${x}|\$5|" + """
+    \${x} ${x}
+  """
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(
+        matches!(result, Value::Text(ref s) if s == "${x}|5|\\5|$5|${x} 5"),
+        "got {:?}",
+        result
+    );
+}
+
 // === P1.10: return statement ===
 
 #[test]

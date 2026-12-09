@@ -225,3 +225,18 @@ fn test_format_string_literal_inside_interpolation_round_trips() {
     );
     assert_eq!(format_source(&output), output);
 }
+
+#[test]
+fn test_format_escaped_dollar_round_trips() {
+    // A literal `${` must be re-escaped, or formatting would turn text into
+    // an interpolation. Escapes in interpolated strings must survive too.
+    let src = "module example\n\nfn f(x: Int) -> Text {\n  \"\\${x} ${x} \\\\ \\t \\\"q\\\"\"\n}\n\nfn g() -> Text {\n  \"\\${x}\"\n}\n";
+    let output = format_source(src);
+    assert!(
+        output.contains(r#""\${x} ${x} \\ \t \"q\"""#),
+        "got: {}",
+        output
+    );
+    assert!(output.contains(r#""\${x}""#), "got: {}", output);
+    assert_eq!(format_source(&output), output);
+}
