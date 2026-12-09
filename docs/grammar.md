@@ -253,10 +253,13 @@ PostfixOp      ::= '(' [ Expr { ',' Expr } [ ',' ] ] ')'
                   | '.' IDENT '(' [ Expr { ',' Expr } [ ',' ] ] ')'
                   | '.' IDENT
                   | '.' INT_LIT
-                  | '?else' Expr
+                  | '?else' ( ReturnStmt | Expr )
                   | '?'
                   | '[' Expr ']'
 ```
+
+`x ?else return e` is shorthand for `x ?else { return e }`: on `None`/`Err`
+it returns `e` from the enclosing function. The formatter prints the block form.
 
 ### Primary Expressions
 

@@ -3855,3 +3855,21 @@ fn test_effect_namespace_still_dispatches() {
         Value::Set(_)
     ));
 }
+
+#[test]
+fn test_try_else_return_exits_function() {
+    // `x ?else return e` is sugar for `x ?else { return e }` (README, ADR-003).
+    let source = r#"
+module m
+
+fn f(x: Option[Int]) -> Result[Int, Text] {
+  let v = x ?else return Err("none")
+  Ok(v + 1)
+}
+
+fn main() -> Bool {
+  f(Some(1)) == Ok(2) and f(None) == Err("none")
+}
+"#;
+    assert!(matches!(parse_and_eval(source).unwrap(), Value::Bool(true)));
+}

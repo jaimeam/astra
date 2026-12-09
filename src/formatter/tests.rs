@@ -197,3 +197,18 @@ fn test_format_float_pattern_literal() {
     );
     assert!(output.contains("0.0 =>"), "got: {}", output);
 }
+
+#[test]
+fn test_format_try_else_return_is_block_form() {
+    // `?else return e` parses to the same AST as `?else { return e }`, so the
+    // canonical form is the block; reformatting the output is stable.
+    let src =
+        "module example\n\nfn f(x: Option[Int]) -> Int {\n  let v = x ?else return 0\n  v\n}\n";
+    let output = format_source(src);
+    assert!(
+        output.contains("x ?else {\n    return 0\n  }"),
+        "got: {}",
+        output
+    );
+    assert_eq!(format_source(&output), output);
+}

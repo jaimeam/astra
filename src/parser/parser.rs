@@ -1121,7 +1121,26 @@ impl<'a> Parser<'a> {
             } else if self.check(TokenKind::QuestionElse) {
                 let start_span = self.expr_span(&expr);
                 self.advance();
-                let else_expr = self.parse_expr()?;
+                // `x ?else return e` is sugar for `x ?else { return e }`.
+                let else_expr = if self.check(TokenKind::Return) {
+                    let stmt = self.parse_stmt()?;
+                    let span = match &stmt {
+                        Stmt::Return { span, .. } => span.clone(),
+                        _ => unreachable!("parse_stmt on `return` yields Stmt::Return"),
+                    };
+                    Expr::Block {
+                        id: NodeId::new(),
+                        span: span.clone(),
+                        block: Box::new(Block {
+                            id: NodeId::new(),
+                            span,
+                            stmts: vec![stmt],
+                            expr: None,
+                        }),
+                    }
+                } else {
+                    self.parse_expr()?
+                };
                 let end_span = self.expr_span(&else_expr);
                 expr = Expr::TryElse {
                     id: NodeId::new(),

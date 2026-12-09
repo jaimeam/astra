@@ -373,3 +373,14 @@ fn type_only_import_counts_as_used() {
         "type-only import should not be reported as unused"
     );
 }
+
+// --- `?else return e` ----------------------------------------------------
+
+#[test]
+fn try_else_return_is_checked_against_return_type() {
+    assert_ok("module t\nfn f(x: Option[Int]) -> Int {\n  let v = x ?else return 0\n  v + 1\n}\n");
+    assert_err(
+        "module t\nfn f(x: Option[Int]) -> Int {\n  let v = x ?else return \"s\"\n  v + 1\n}\n",
+        "E1001",
+    );
+}

@@ -124,7 +124,7 @@ let json = json_stringify({ items = [1, 2, 3], ok = true })
 The `std.regex` module and text methods support pattern matching. Use `regex_match`, `regex_find_all`, `regex_replace`, `regex_split`, and `regex_is_match` as builtins, or use text methods like `.matches()`, `.replace_pattern()`, `.split_pattern()`, and `.find_pattern()`.
 
 ```astra
-import std.regex { is_match, find_all, replace }
+import std.regex.{is_match, find_all, replace}
 
 let valid = is_match("^\\d{3}-\\d{4}$", "555-1234")
 let cleaned = replace("\\s+", "  too   many   spaces  ", " ")

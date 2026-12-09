@@ -235,3 +235,21 @@ fn block_control() -> Int {
 test "block control" {
   assert_eq(block_control(), 11)
 }
+
+# `?else return e` exits the enclosing function early (sugar for `?else { return e }`)
+fn first_plus_one(xs: List[Int]) -> Result[Int, Text] {
+  let x = xs.head() ?else return Err("empty")
+  Ok(x + 1)
+}
+
+fn parse_or_negative(s: Text) -> Int {
+  let n = to_int(s) ?else return -1
+  n * 2
+}
+
+test "?else return propagates early" {
+  assert_eq(first_plus_one([4, 5]), Ok(5))
+  assert_eq(first_plus_one([]), Err("empty"))
+  assert_eq(parse_or_negative("21"), 42)
+  assert_eq(parse_or_negative("x"), -1)
+}

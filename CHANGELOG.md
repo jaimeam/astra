@@ -41,6 +41,9 @@ type mismatch on the paths the checker types. See
 - Diagnostics inside `${...}` now point at the string literal.
 - Imports resolve from the file's ancestor directories and `<project>/src`
   (same rules for `check` and `run`); the stdlib is embedded in the binary.
+- `x ?else return e` (documented in the README and ADR-003) now parses, as
+  shorthand for `x ?else { return e }`. README's regex example used a
+  non-existent `import std.regex { ... }` form; it now uses `import std.regex.{...}`.
 
 ### Added
 
