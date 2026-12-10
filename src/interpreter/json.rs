@@ -53,15 +53,7 @@ pub(super) fn json_stringify_value(value: &Value) -> String {
             }
         }
         Value::Bool(b) => b.to_string(),
-        Value::Text(s) => {
-            let escaped = s
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('\n', "\\n")
-                .replace('\r', "\\r")
-                .replace('\t', "\\t");
-            format!("\"{}\"", escaped)
-        }
+        Value::Text(s) => json_quote(s),
         Value::None => "null".to_string(),
         Value::Some(inner) => json_stringify_value(inner),
         Value::Ok(inner) => json_stringify_value(inner),
@@ -76,8 +68,8 @@ pub(super) fn json_stringify_value(value: &Value) -> String {
                 .iter()
                 .map(|k| {
                     format!(
-                        "\"{}\":{}",
-                        k,
+                        "{}:{}",
+                        json_quote(k),
                         json_stringify_value(fields.get(*k).unwrap())
                     )
                 })
@@ -100,11 +92,7 @@ pub(super) fn json_stringify_value(value: &Value) -> String {
                         Value::Text(s) => s.clone(),
                         _ => format_value(k),
                     };
-                    format!(
-                        "\"{}\":{}",
-                        key_str.replace('\\', "\\\\").replace('"', "\\\""),
-                        json_stringify_value(v)
-                    )
+                    format!("{}:{}", json_quote(&key_str), json_stringify_value(v))
                 })
                 .collect();
             format!("{{{}}}", parts.join(","))
@@ -129,6 +117,27 @@ pub(super) fn json_stringify_value(value: &Value) -> String {
         | Value::Future { .. }
         | Value::Effect(_) => "null".to_string(),
     }
+}
+
+/// Quote and escape a text as a JSON string. Every control character below
+/// U+0020 is escaped (`\n`, `\r`, `\t` short forms, the rest as `\u00XX`),
+/// so the output is always valid JSON.
+fn json_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Recursive JSON parser — returns (Value, remaining_input)
@@ -443,6 +452,33 @@ mod tests {
         assert!(json_parse_value(r#""\u12""#).is_err());
         assert!(json_parse_value(r#""\uZZZZ""#).is_err());
         assert!(json_parse_value(r#""\u"#).is_err());
+    }
+
+    #[test]
+    fn stringify_escapes_every_control_character() {
+        let all: String = (0u32..0x20).filter_map(char::from_u32).collect();
+        let out = json_stringify_value(&Value::Text(all.clone()));
+        assert!(out.chars().all(|c| (c as u32) >= 0x20), "{:?}", out);
+        assert!(out.contains("\\u0001"));
+        assert!(out.contains("\\u001f"));
+        assert!(out.contains("\\n") && out.contains("\\r") && out.contains("\\t"));
+        // Round trip gives the original text back.
+        assert!(matches!(json_parse_value(&out).unwrap(), Value::Text(ref s) if *s == all));
+    }
+
+    #[test]
+    fn stringify_escapes_quotes_and_backslashes_in_keys() {
+        let map = Value::Map(vec![(
+            Value::Text("a\"b\\c\u{1}".to_string()),
+            Value::Text("x\u{7}".to_string()),
+        )]);
+        assert_eq!(json_stringify_value(&map), r#"{"a\"b\\c\u0001":"x\u0007"}"#);
+    }
+
+    #[test]
+    fn stringify_keeps_non_ascii_text_raw() {
+        let out = json_stringify_value(&Value::Text("María 🔎".to_string()));
+        assert_eq!(out, "\"María 🔎\"");
     }
 
     #[test]

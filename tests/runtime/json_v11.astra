@@ -89,3 +89,8 @@ test "lone surrogate escape becomes the replacement character" {
   let val = json_parse("\"a\\uD83Db\"")
   assert_eq(val, "a�b")
 }
+
+test "json_stringify escapes control characters as unicode escapes" {
+  let ctrl = json_parse("\"a\\u0001b\"")
+  assert_eq(json_stringify(ctrl), "\"a\\u0001b\"")
+}
