@@ -1,0 +1,73 @@
+## Interpreter benchmarks for collection-heavy code.
+##
+## Run with a release build:
+##   cargo build --release
+##   ./target/release/astra run benches/interpreter.astra
+## N (default 10000) sets the number of records. Results are recorded in
+## docs/performance.md.
+module interpreter_bench
+
+type Ev = { id: Int, status: Text, attempts: Int, due: Int }
+
+fn build_with_push(n: Int) -> List[Ev]
+{
+  let mut evs = []
+  for i in range(0, n) {
+    evs = evs.push({ id = i, status = "pending", attempts = 0, due = i * 1000 })
+  }
+  evs
+}
+
+fn map_set_n(n: Int) -> Int
+{
+  let mut m = Map.new()
+  for i in range(0, n) {
+    m = m.set(i, i * 2)
+  }
+  m.len()
+}
+
+fn report(label: Text, start: Int, detail: Text)
+  effects(Console, Clock)
+{
+  Console.println("${label}: ${Clock.now() - start} ms (${detail})")
+}
+
+fn main()
+  effects(Console, Clock, Env)
+{
+  let n = to_int(Env.get("N").unwrap_or("10000")).unwrap_or(10000)
+  let mut t = Clock.now()
+  let evs = build_with_push(n)
+  report("list built with push, ${n} records", t, "len=${evs.len()}")
+  t = Clock.now()
+  let sent = evs.map(fn(e) {
+    { id = e.id, status = "sent", attempts = e.attempts + 1, due = e.due }
+  })
+  let odd = sent.filter(fn(e) {
+    e.id % 2 == 1
+  })
+  report("map + filter over ${n} records", t, "kept=${odd.len()}")
+  t = Clock.now()
+  let mut total = 0
+  for e in sent {
+    total = total + e.attempts
+  }
+  report("for over ${n} records", t, "total=${total}")
+  t = Clock.now()
+  let size = map_set_n(n)
+  report("Map.set ${n} keys in a loop", t, "size=${size}")
+  let chunk = evs.filter(fn(e) {
+    e.id < 1700
+  }).map(fn(e) {
+    { id = e.id, status = e.status, due = e.due, text = "Some chat message text that a character might send in the group." }
+  })
+  let raw = json_stringify(chunk)
+  t = Clock.now()
+  let parsed = json_try_parse(raw)
+  let items = match parsed {
+    Ok(j) => j.len()
+    Err(_) => 0
+  }
+  report("json_try_parse ${raw.len()} chars", t, "items=${items}")
+}

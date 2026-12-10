@@ -82,6 +82,13 @@ type mismatch on the paths the checker types. See
   reference-counted (`Rc`) with copy-on-write, so reading a variable or passing a value
   to a function no longer deep-copies it. Programs that pass a large record around
   (e.g. a content store) get 15-60x faster request handling; semantics are unchanged.
+- Interpreter: environment scopes are shared (`Rc`, copy-on-write), so creating a
+  lambda and calling a closure no longer copy every binding in scope. A `map` or
+  `filter` with a lambda over 10,000 records went from minutes to ~20 ms.
+- `x = x.push(...)` (also `set`, `concat`, `add`, `remove`) updates the collection in
+  place when `x` holds the only reference, so building a List/Map/Set in a loop is
+  O(n) instead of O(n²).
+- `benches/interpreter.astra` and a benchmark table in `docs/performance.md`.
 
 ### Added
 

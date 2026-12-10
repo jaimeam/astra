@@ -37,16 +37,65 @@ This architecture prioritizes:
 
 | Operation | Complexity | Notes |
 |-----------|-----------|-------|
-| Map get/set/remove | O(log n) | Sorted vector with binary search |
+| Map get | O(log n) | Sorted vector with binary search |
+| Map set/remove | O(log n) search + O(n) shift | `m = m.set(k, v)` updates in place when `m` holds the only reference; otherwise copies |
 | Map.from / construction | O(n log n) | Sort on construction |
-| Set contains/add/remove | O(log n) | Sorted vector with binary search |
+| Set contains | O(log n) | Sorted vector with binary search |
+| Set add/remove | O(log n) search + O(n) shift | In place for `s = s.add(x)` when unshared |
 | Set.from / construction | O(n log n) | Sort + dedup on construction |
-| List append (push) | O(n) | Immutable — creates new list |
+| List append (push) | O(1) amortized for `xs = xs.push(x)` | Updated in place when `xs` holds the only reference; O(n) copy otherwise |
 | List get (index) | O(1) | Direct indexing |
 | List map/filter/fold | O(n) | Single pass |
 | Pattern matching | O(patterns) | Linear in number of match arms |
 | Module loading | O(1) amortized | Cached after first load |
 | String concatenation | O(n + m) | Creates new string |
+
+### Value Sharing
+
+Lists, tuples, maps, sets, records and closure bodies are reference-counted
+(`Rc`) inside the interpreter. Reading a variable, passing an argument,
+returning a value or capturing an environment in a lambda copies a pointer,
+not the data. Environment scopes are shared the same way, so creating and
+calling closures does not copy every binding in scope.
+
+Values are still immutable from the program's point of view: a builtin that
+returns a changed collection copies it first if anything else refers to it
+(copy-on-write). The statement `x = x.method(...)` with `push`, `set`,
+`concat`, `add` or `remove` is special-cased: the old value of `x` is about
+to be dropped, so when `x` holds the only reference the collection is updated
+in place. This makes building a collection in a loop linear:
+
+```astra
+let mut evs = []
+for i in range(0, n) {
+  evs = evs.push(make_event(i))   ## O(1) amortized, no copy
+}
+let snapshot = evs
+evs = evs.push(extra)             ## copies once: `snapshot` must not change
+```
+
+Write the update as `x = x.push(...)` (same name on both sides) to get the
+fast path; `let ys = xs.push(...)` always copies `xs`.
+
+### Benchmarks
+
+`benches/interpreter.astra` measures collection-heavy code. Run it with a
+release build: `cargo build --release && ./target/release/astra run benches/interpreter.astra`
+(`N` sets the record count, default 10,000).
+
+Release build, AMD Ryzen 9 7940HS, times in ms:
+
+| Benchmark | v1.0 (deep copies), N=2,000 | Shared values, N=2,000 | Shared values, N=10,000 | Shared values, N=100,000 |
+|-----------|----------------------------|------------------------|-------------------------|--------------------------|
+| List built with `push` in a loop | 1,340 | 2 | 9 | 83 |
+| `map` + `filter` over records | 12,315 | 3 | 20 | 160 |
+| `for` over records | 2 | 0 | 4 | 31 |
+| `Map.set` in a loop | 84 | 1 | 3 | 36 |
+| `json_try_parse` of 200 KB | 4 | 1 | 1 | 0 |
+
+Before value sharing, every closure call copied its captured environment,
+so a `map` with a lambda in a function holding a large list was O(n²); at
+N=10,000 a single `map` took minutes.
 
 ### Tail Call Optimization
 
