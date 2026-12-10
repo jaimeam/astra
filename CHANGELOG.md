@@ -79,7 +79,16 @@ type mismatch on the paths the checker types. See
   bound parameters only, SQL errors as `Err`. New module `std.db` with the
   `DbValue` enum (`DbInt`, `DbFloat`, `DbText`, `DbBool`, `DbNull`) and typed
   readers (`db_int`, `db_row_text`, ...). `astra run` provides a real
-  connection; `astra test` does not provide `Db` yet.
+  connection; tests use `Db = Db.memory()`.
+- Test mocks for effects that touch the outside world, chosen in
+  `using effects(...)`: `Db = Db.memory()` (private in-memory SQLite per test;
+  `Db.open` keeps it), `Net = Net.replay("fixtures.json")` or
+  `Net.replay([{ method = ..., url = ..., status = ..., body = ... }])`
+  (answers by method and URL, repeated keys in order; a request with no
+  fixture returns `Err` and fails the test), and
+  `Fs = Fs.read_only("dir")` (reads real files under `dir`, refuses writes).
+  Paths are relative to the project root. A malformed mock fails the test with
+  the reason. See `docs/testing.md`.
 - Error codes E1017 (unknown method) and E1018 (assignment to immutable binding).
 
 ## [1.0.0] - 2026-03-05

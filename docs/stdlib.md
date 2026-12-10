@@ -410,8 +410,9 @@ fn chat(key: Text, payload: Text) -> Result[Text, Text] effects(Net) {
 }
 ```
 
-In tests, the `Net` mock answers every `Net.request` with status 200 and body
-`"mocked response"`.
+In tests, `using effects(Net = Net.replay(...))` answers requests from
+fixtures (see `docs/testing.md`); any other `Net = ...` mock answers every
+`Net.request` with status 200 and body `"mocked response"`.
 
 ### Clock
 

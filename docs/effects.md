@@ -191,9 +191,8 @@ fn user_name(id: Int) -> Result[Option[Text], Text] effects(Db) {
 | `Db.exec(sql, params)` | `(Text, List[DbValue]) -> Result[Int, Text]` | Run one statement; rows changed |
 | `Db.query(sql, params)` | `(Text, List[DbValue]) -> Result[List[Map[Text, DbValue]], Text]` | Run one query; one map per row |
 
-`DbValue` comes from `std.db`; see `docs/stdlib.md`. In tests `Db` is not
-available yet (`E4004`): keep database code in a thin shell and test the pure
-logic around it.
+`DbValue` comes from `std.db`; see `docs/stdlib.md`. In tests, use
+`using effects(Db = Db.memory())` for a private in-memory database.
 
 ## Effect Propagation
 
@@ -272,6 +271,16 @@ test "seeded rand is deterministic"
 ```
 
 With `Clock.fixed(n)`, `Clock.now()` always returns `n` and `Clock.sleep()` is a no-op. With `Rand.seeded(n)`, random numbers follow a deterministic sequence.
+
+Effects that touch the outside world have test doubles too:
+
+| Binding | Behaviour |
+|---------|-----------|
+| `Db = Db.memory()` | Private in-memory SQLite database per test; `Db.open` keeps it |
+| `Net = Net.replay("fixtures.json")` | Answers by method and URL from fixtures; unknown requests fail the test |
+| `Fs = Fs.read_only("dir")` | Reads real files under `dir`; writes return `Err` |
+
+See `docs/testing.md` for the fixture format.
 
 ### Multiple Mocked Effects
 

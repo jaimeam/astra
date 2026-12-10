@@ -153,6 +153,110 @@ test "multiple effects in one test"
 }
 ```
 
+### Mocking the Database
+
+`Db = Db.memory()` gives the test a fresh, private in-memory SQLite database.
+`Db.open(path)` succeeds without creating a file and keeps that database, so
+code that opens its own database can be tested unchanged.
+
+```astra
+import std.db.{DbValue, DbText}
+
+fn save(name: Text) -> Result[Int, Text] effects(Db) {
+  Db.exec("CREATE TABLE IF NOT EXISTS users (name TEXT)", [])?
+  Db.exec("INSERT INTO users (name) VALUES (?)", [DbText(name)])
+}
+
+test "save inserts one row"
+  using effects(Db = Db.memory())
+{
+  assert_eq(save("ada"), Ok(1))
+}
+```
+
+### Replaying Network Responses
+
+`Net = Net.replay(...)` answers `Net.request`, `Net.get` and `Net.post` from
+fixtures matched on method and exact URL. The argument is either a path to a
+JSON fixture file or a list of record literals:
+
+```astra
+test "a 429 is retried"
+  using effects(Net = Net.replay("tests/fixtures/api_retry.json"))
+{
+  assert_eq(fetch_with_retry("https://api.example.com/v1/items"), Ok("[]"))
+}
+
+test "inline fixtures"
+  using effects(Net = Net.replay([
+    { method = "GET", url = "https://api.example.com/v1/ping", status = 200, body = "pong" },
+    { method = "GET", url = "https://api.example.com/v1/down", error = "connection refused" }
+  ]))
+{
+  assert_eq(Net.get("https://api.example.com/v1/ping"), Ok("pong"))
+}
+```
+
+A fixture file is a JSON array:
+
+```json
+[
+  { "method": "POST", "url": "https://api.example.com/v1/items",
+    "status": 429, "headers": { "Retry-After": "1" }, "body": "slow down" },
+  { "method": "POST", "url": "https://api.example.com/v1/items",
+    "status": 200, "body": { "ok": true } },
+  { "method": "GET", "url": "https://api.example.com/v1/down",
+    "error": "connection refused" }
+]
+```
+
+| Field | Meaning |
+|-------|---------|
+| `method`, `url` | The request key (method is case-insensitive, URL exact) |
+| `status` | Response status, default 200 |
+| `headers` | Response headers (object of text), names are lowercased; file form only |
+| `body` | Response body; a JSON value that is not text is serialized; default empty |
+| `error` | Instead of a response, a transport error: the call returns `Err(error)` |
+
+Rules:
+
+- Fixtures with the same method and URL are served in order; the last one
+  keeps being served after the others are used.
+- `Net.get`/`Net.post` return `Ok(body)` for a 2xx status and `Err` otherwise;
+  `Net.request` returns any status as `Ok`.
+- A request with no fixture returns `Err("Net.replay: no fixture for METHOD url")`
+  to the program, **and the test fails** after its body runs, even if the
+  program handled the error.
+- Request headers and bodies are not matched.
+
+### Reading Fixture Files
+
+`Fs = Fs.read_only("dir")` reads real files, but only under `dir`; every
+`Fs.write` returns `Err` and nothing is written. Use it for loaders and for
+API payload fixtures kept as `.json` files.
+
+```astra
+test "story loader reads the sample"
+  using effects(Fs = Fs.read_only("tests/fixtures"))
+{
+  let text = Fs.read("tests/fixtures/story.json")
+  assert(text.is_ok())
+}
+```
+
+Paths given to `Net.replay`, `Fs.read_only` and to `Fs.read` under that mock
+are relative to the **project root** (the nearest directory above the test
+file with an `astra.toml`; else the current directory), as in a program run
+from the project root. Reading a path outside `dir` returns `Err`.
+
+Any other `Fs = ...` or `Net = ...` binding gives a stub that answers
+`"mocked content"` / `"mocked response"` to everything. A malformed mock (a
+missing fixture file, invalid JSON, `Db = ` anything but `Db.memory()`) fails
+the test with `invalid mock in `using effects``.
+
+Mock arguments are read from the source as literals, not evaluated: write the
+path or the fixture records directly in the `using effects(...)` clause.
+
 ## Testing with Contracts
 
 Functions with `requires` and `ensures` clauses have their contracts checked at runtime:
