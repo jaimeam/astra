@@ -128,8 +128,9 @@ fn fetch_data(url: Text) -> Text effects(Net) {
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `Net.get(url)` | `(Text) -> Text` | HTTP GET request |
-| `Net.post(url, body)` | `(Text, Text) -> Text` | HTTP POST request |
+| `Net.get(url)` | `(Text) -> Result[Text, Text]` | HTTP GET request |
+| `Net.post(url, body)` | `(Text, Text) -> Result[Text, Text]` | HTTP POST request |
+| `Net.request(req)` | `({method, url, headers, body, timeout_ms}) -> Result[{status, headers, body}, Text]` | Any method, custom headers, status, timeout; see `docs/stdlib.md` |
 
 ### Clock — Time Access
 

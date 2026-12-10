@@ -389,6 +389,29 @@ fn load(path: Text) -> Result[Text, Text] effects(Fs) {
 |--------|-----------|-------------|
 | `Net.get(url)` | `(Text) -> Result[Text, Text]` | HTTP GET request |
 | `Net.post(url, body)` | `(Text, Text) -> Result[Text, Text]` | HTTP POST request |
+| `Net.request(req)` | `({method: Text, url: Text, headers: Map[Text, Text], body: Text, timeout_ms: Int}) -> Result[{status: Int, headers: Map[Text, Text], body: Text}, Text]` | General HTTP request (see below) |
+
+`Net.request` sends any method (`"GET"`, `"POST"`, `"PUT"`, `"PATCH"`, `"DELETE"`, ...;
+case-insensitive) with the given headers. The body is not sent when it is empty
+or the method is `GET`/`HEAD`. `timeout_ms` bounds the whole request; `0` or less
+means no timeout. Every HTTP status, including 4xx and 5xx, is `Ok` with the
+status and the response body; only transport failures (DNS, connection refused,
+timeout, TLS) are `Err`. Response header names are lowercased; repeated headers
+are joined with `", "`. Error texts never include the URL, because URLs often
+carry secrets (for example API tokens).
+
+```astra
+fn chat(key: Text, payload: Text) -> Result[Text, Text] effects(Net) {
+  let headers = Map.new()
+    .set("Authorization", "Bearer " + key)
+    .set("Content-Type", "application/json")
+  let resp = Net.request({method = "POST", url = "https://api.example.com/v1/chat", headers = headers, body = payload, timeout_ms = 30000})?
+  if resp.status == 200 { Ok(resp.body) } else { Err("status " + to_text(resp.status) + ": " + resp.body) }
+}
+```
+
+In tests, the `Net` mock answers every `Net.request` with status 200 and body
+`"mocked response"`.
 
 ### Clock
 

@@ -32,6 +32,8 @@ type mismatch on the paths the checker types. See
 
 ### Fixed
 
+- `Net.serve` built its `query` and `headers` maps unsorted, so `Map.get`
+  could miss keys that were present when a request had several of them.
 - `astra fmt` deleted every comment (`#`, `##` and trailing). It now keeps them
   in place and stays idempotent; see `docs/formatting.md`. Block and `match`
   spans now end at their closing brace.
@@ -67,6 +69,11 @@ type mismatch on the paths the checker types. See
 
 ### Added
 
+- `Net.request({method, url, headers, body, timeout_ms})` returning
+  `Result[{status, headers, body}, Text]`: custom request headers, any status
+  code as `Ok` (body kept), per-request timeout, lowercased response header
+  names. Transport error texts never include the URL. Net capabilities gain a
+  `request` method with a refusing default.
 - Error codes E1017 (unknown method) and E1018 (assignment to immutable binding).
 
 ## [1.0.0] - 2026-03-05
