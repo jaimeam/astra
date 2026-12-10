@@ -379,6 +379,22 @@ fn get_name_or_default(id: Int) -> Text {
 }
 ```
 
+### Exit status of a program
+
+`main` may return `Result[Unit, E]`. `Ok(...)` exits with status 0; `Err(e)`,
+returned directly or through `?`, prints `Error: <e>` to stderr and exits with
+status 1. Any other return type exits 0 unless a runtime error occurs (status 1).
+
+```astra
+fn main() -> Result[Unit, Text] effects(Console, Env) {
+  if Env.args().len() == 0 {
+    return Err("usage: tool <file>")
+  }
+  Console.println("ok")
+  Ok(())
+}
+```
+
 ---
 
 ## Effects (Capabilities)

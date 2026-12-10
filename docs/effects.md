@@ -227,6 +227,9 @@ fn fixed() effects(Console) {
 
 Effects propagate up the entire call chain to `main()` or a test block.
 
+There is no effect for exiting the process: `main` returning `Err(e)` exits
+with status 1 (see "Exit status of a program" in `docs/stdlib.md`).
+
 ## Effects with Contracts
 
 Effects can be combined with `requires` and `ensures` clauses:

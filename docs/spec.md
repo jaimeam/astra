@@ -171,6 +171,13 @@ fn show[T: Show](x: T) -> Text { x.describe() }  ## With trait bound
 | 7 | `not`, `-` (negation) | Prefix |
 | 8 | `.` (field/method), `[i]` (index), `?`, `?else` | Postfix |
 
+`and` and `or` short-circuit: the right operand is evaluated only when the left
+one does not decide the result, so `i < xs.len() and xs[i] == 0` is safe.
+
+Parentheses group sub-expressions; `astra fmt` keeps every pair that changes
+the meaning. A call `(` or index `[` must start on the same line as the
+expression before it: a line starting with `(` or `[` begins a new expression.
+
 ### 4.2 Control Flow
 
 ```astra
@@ -290,6 +297,21 @@ Components:
 - `effects(...)` — declares required capabilities
 - `requires` — precondition (checked before execution)
 - `ensures` — postcondition (`result` refers to return value)
+
+### 6.1 The `main` function
+
+`astra run` calls `main()`. `return` inside `main` ends it like any function.
+`main` may return `Result[Unit, E]`: `Ok(...)` exits with status 0, `Err(e)`
+(returned directly or through `?`) prints `Error: <e>` to stderr and exits
+with status 1. A runtime error also exits with status 1.
+
+```astra
+fn main() -> Result[Unit, Text] effects(Fs, Console) {
+  let text = Fs.read("config.json")?   ## exit 1 with the read error
+  Console.println(text)
+  Ok(())
+}
+```
 
 ## 7. Effects System
 

@@ -146,6 +146,24 @@ let result =
   + third_term
 ```
 
+### Parentheses
+
+The formatter prints the parentheses the parser needs and drops the rest, so
+formatting never changes what a program means:
+
+```astra
+let a = x and (y or z)        # kept: `or` binds looser than `and`
+let b = (p + q) * r           # kept
+let c = a - (b - c)           # kept: operators are left-associative
+let d = -(a - b)              # kept
+let e = (if ok { xs } else { [] }).concat(ys)  # kept around `if`/`match`/lambdas
+let f = (x ?else 0) + 1       # kept: `?else` takes everything to its right
+let g = (a * b) + c           # dropped: printed as `a * b + c`
+```
+
+A `(` or `[` at the start of a line starts a new expression (it never calls
+or indexes the previous line), so a statement may begin with a parenthesis.
+
 ### Match Expressions
 
 ```astra

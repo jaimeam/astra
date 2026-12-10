@@ -30,8 +30,22 @@ type mismatch on the paths the checker types. See
   to override); `astra test` reports tests in ill-typed files as failed.
 - Unresolvable imports are E0011 instead of being ignored.
 
+### Changed
+
+- `and`/`or` short-circuit: the right operand is evaluated only when needed
+  (both sides were always evaluated, so `i < xs.len() and xs[i] == 0` crashed).
+- A `(` or `[` at the start of a line begins a new expression instead of
+  calling or indexing the expression on the previous line.
+- `astra run` exits with status 1 and prints `Error: <e>` when `main` returns
+  `Err(e)` (directly or through `?`); it used to exit 0.
+
 ### Fixed
 
+- `astra fmt` dropped parentheses that change meaning (`a and (b or c)` became
+  `a and b or c`, `-(a - b)` became `-a - b`, `(if c { x } else { y }).f()`
+  lost its grouping). It now prints every pair the parser needs and is
+  idempotent. The `if c then a else b` form is printed with a block `else`.
+- `return` inside `main` ended the run with `Runtime error: [RETURN]`.
 - `std.json.parse` crashed on malformed input instead of returning `Err`; it
   now wraps `json_try_parse`.
 - JSON `\uXXXX` surrogate pairs (emoji such as `\uD83D\uDD0E`) were silently
