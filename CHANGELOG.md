@@ -32,6 +32,15 @@ type mismatch on the paths the checker types. See
 
 ### Fixed
 
+- `std.json.parse` crashed on malformed input instead of returning `Err`; it
+  now wraps `json_try_parse`.
+- JSON `\uXXXX` surrogate pairs (emoji such as `\uD83D\uDD0E`) were silently
+  dropped by `json_parse`; they are now decoded, and a lone surrogate becomes
+  U+FFFD. An escape with fewer than four hex digits is now a parse error.
+- `json_stringify` wrote control characters other than `\n \r \t` raw
+  (invalid JSON); every character below U+0020 is now escaped, in keys too.
+- JSON nested deeper than 128 levels overflowed the native stack; it is now a
+  parse error. Parse errors quote at most 40 characters of the input.
 - `Net.serve` built its `query` and `headers` maps unsorted, so `Map.get`
   could miss keys that were present when a request had several of them.
 - `astra fmt` deleted every comment (`#`, `##` and trailing). It now keeps them
@@ -69,6 +78,9 @@ type mismatch on the paths the checker types. See
 
 ### Added
 
+- `json_try_parse(Text) -> Result[Json, Text]`: JSON parsing where malformed
+  input is a value, not a crash (`json_parse` keeps its behaviour).
+- `json_kind(Json) -> Text`: `null|bool|int|float|text|list|object`.
 - `Net.request({method, url, headers, body, timeout_ms})` returning
   `Result[{status, headers, body}, Text]`: custom request headers, any status
   code as `Ok` (body kept), per-request timeout, lowercased response header

@@ -71,6 +71,36 @@ These functions are always available without imports.
 | `ceil(x)` | `(Float) -> Float` | Round up to nearest integer |
 | `round(x)` | `(Float) -> Float` | Round to nearest integer |
 
+### JSON
+
+Untyped JSON values have type `Json`, which is compatible with every type (see
+ADR-009): check shapes with `json_kind`, `.get(k)` and `.contains_key(k)` before
+trusting them. Objects parse to `Map[Text, Json]`, arrays to `List`, `null` to
+`None`.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `json_try_parse(text)` | `(Text) -> Result[Json, Text]` | Parse JSON; malformed input is `Err` with a short message (at most 40 characters of the input are quoted). Use this for any input you do not control. |
+| `json_parse(text)` | `(Text) -> Json` | Parse JSON; malformed input is a runtime error (E4016) that stops the program |
+| `json_stringify(value)` | `(T) -> Text` | Write any value as JSON. Records and maps become objects (keys sorted), lists, tuples and sets become arrays, `None`/`Unit` become `null`, `Some(x)`/`Ok(x)` become `x` |
+| `json_kind(value)` | `(Json) -> Text` | `"null"`, `"bool"`, `"int"`, `"float"`, `"text"`, `"list"` or `"object"`: the kind `json_stringify` would write |
+
+Parsing details: `\uXXXX` escapes are decoded, including UTF-16 surrogate pairs
+(`"\uD83D\uDD0E"` is one emoji); a lone surrogate becomes U+FFFD; an escape
+with fewer than four hex digits is an error; arrays and objects nested deeper
+than 128 levels are an error. Numbers without `.` or exponent that fit in 64
+bits are `Int`, others `Float`. Stringify details: `"`, `\` and every control
+character below U+0020 are escaped (`\n`, `\r`, `\t`, else `\u00XX`), other
+characters are written as UTF-8; infinite and NaN floats become `null`.
+
+```astra
+match json_try_parse(body) {
+  Ok(j) => if json_kind(j) == "object" and j.contains_key("ok") { ... } else { ... }
+  Err(e) => Console.println("bad payload: " + e)
+}
+json_stringify({ name = "Ana", tags = ["a"] })   # => {"name":"Ana","tags":["a"]}
+```
+
 ### Option/Result Constructors
 
 | Function | Signature | Description |
@@ -695,7 +725,9 @@ import std.io
 
 ### std.json
 
-Basic JSON utilities.
+JSON helpers on top of the built-in `json_try_parse`, `json_parse`,
+`json_stringify` and `json_kind` (see [JSON](#json) under Built-in Functions;
+the builtins need no import).
 
 ```astra
 import std.json
@@ -703,10 +735,12 @@ import std.json
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `stringify(value)` | `(Text) -> Text` | Wrap text in JSON quotes |
+| `parse(s)` | `(Text) -> Result[Json, Text]` | Same as `json_try_parse`: malformed input is `Err` |
+| `to_json(value)` | `(Json) -> Text` | Same as `json_stringify` |
+| `stringify(value)` | `(Text) -> Text` | Wrap text in JSON quotes (no escaping; prefer `json_stringify`) |
 | `parse_int(s)` | `(Text) -> Result[Int, Text]` | Parse integer from string |
 | `parse_bool(s)` | `(Text) -> Result[Bool, Text]` | Parse boolean from string |
-| `escape(s)` | `(Text) -> Text` | Escape special characters for JSON |
+| `escape(s)` | `(Text) -> Text` | Escape `\\`, `"`, `\n` and `\t` (not other control characters; prefer `json_stringify`) |
 
 ```astra
 import std.json
