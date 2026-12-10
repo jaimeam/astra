@@ -74,6 +74,12 @@ type mismatch on the paths the checker types. See
   code as `Ok` (body kept), per-request timeout, lowercased response header
   names. Transport error texts never include the URL. Net capabilities gain a
   `request` method with a refusing default.
+- `Db` effect for SQLite (ADR-010): `Db.open(path)`, `Db.exec(sql, params)`
+  (rows changed) and `Db.query(sql, params)` (rows as `Map[Text, DbValue]`),
+  bound parameters only, SQL errors as `Err`. New module `std.db` with the
+  `DbValue` enum (`DbInt`, `DbFloat`, `DbText`, `DbBool`, `DbNull`) and typed
+  readers (`db_int`, `db_row_text`, ...). `astra run` provides a real
+  connection; `astra test` does not provide `Db` yet.
 - Error codes E1017 (unknown method) and E1018 (assignment to immutable binding).
 
 ## [1.0.0] - 2026-03-05

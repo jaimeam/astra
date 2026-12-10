@@ -435,6 +435,55 @@ In tests, the `Net` mock answers every `Net.request` with status 200 and body
 | `Env.get(name)` | `(Text) -> Option[Text]` | Get environment variable |
 | `Env.args()` | `() -> List[Text]` | Command-line arguments |
 
+### Db (SQLite)
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `Db.open(path)` | `(Text) -> Result[Unit, Text]` | Open (or create) a database file |
+| `Db.exec(sql, params)` | `(Text, List[DbValue]) -> Result[Int, Text]` | Run one statement, return rows changed |
+| `Db.query(sql, params)` | `(Text, List[DbValue]) -> Result[List[Map[Text, DbValue]], Text]` | Run one query, return every row |
+
+One connection per process: `Db.open` replaces any open connection, and
+`":memory:"` opens a private in-memory database. Calling `exec` or `query`
+before `open` returns `Err`. Each call runs exactly one SQL statement.
+
+Values are passed only as bound parameters (`?` or `?1`, `?2`, ... in the SQL),
+never spliced into the SQL text. Parameters and result cells are `DbValue`
+(from `std.db`):
+
+| Astra | Stored as | Read back as |
+|-------|-----------|--------------|
+| `DbInt(n)` | INTEGER | `DbInt(n)` |
+| `DbFloat(x)` | REAL | `DbFloat(x)` |
+| `DbText(s)` | TEXT | `DbText(s)` |
+| `DbBool(b)` | INTEGER 1/0 | `DbInt(1)` / `DbInt(0)` |
+| `DbNull` | NULL | `DbNull` |
+
+BLOB columns are not supported (`query` returns `Err`). Rows are maps keyed by
+column name; alias columns to keep names unique (a later duplicate wins).
+`exec` returns the number of rows changed, `0` for statements that change no
+rows (`CREATE`, `BEGIN`, ...). SQL errors (syntax, missing table, constraint
+violation) are `Err` with SQLite's message, which never contains the parameter
+values. Transactions are plain statements:
+
+```astra
+import std.db.{DbValue, DbInt, DbText}
+
+fn add_user(id: Int, name: Text) -> Result[Unit, Text] effects(Db) {
+  Db.exec("BEGIN", [])?
+  match Db.exec("INSERT INTO users (id, name) VALUES (?, ?)", [DbInt(id), DbText(name)]) {
+    Ok(_) => {
+      Db.exec("COMMIT", [])?
+      Ok(())
+    }
+    Err(e) => {
+      Db.exec("ROLLBACK", [])?
+      Err(e)
+    }
+  }
+}
+```
+
 ---
 
 ## Standard Library Modules
@@ -451,6 +500,37 @@ import std.core
 |----------|-----------|-------------|
 | `identity(x)` | `[T](T) -> T` | Returns its argument unchanged |
 | `constant(x, _)` | `[T, U](T, U) -> T` | Returns first argument, ignores second |
+
+### std.db
+
+The `DbValue` enum used by the `Db` effect, and readers for its values.
+Import the enum and the variants you use by name.
+
+```astra
+import std.db.{DbValue, DbInt, DbFloat, DbText, DbBool, DbNull, db_row_int, db_row_text}
+```
+
+```astra
+enum DbValue =
+  | DbInt(value: Int)
+  | DbFloat(value: Float)
+  | DbText(value: Text)
+  | DbBool(value: Bool)
+  | DbNull
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `db_int(v)` | `(DbValue) -> Option[Int]` | The integer in a `DbInt` |
+| `db_float(v)` | `(DbValue) -> Option[Float]` | The number in a `DbFloat` or `DbInt` |
+| `db_text(v)` | `(DbValue) -> Option[Text]` | The text in a `DbText` |
+| `db_bool(v)` | `(DbValue) -> Option[Bool]` | A `DbBool`, or a `DbInt` (0 is false) |
+| `db_is_null(v)` | `(DbValue) -> Bool` | True for `DbNull` |
+| `db_row_int(row, col)` | `(Map[Text, DbValue], Text) -> Option[Int]` | `db_int` of a column; None if missing |
+| `db_row_float(row, col)` | `(Map[Text, DbValue], Text) -> Option[Float]` | `db_float` of a column |
+| `db_row_text(row, col)` | `(Map[Text, DbValue], Text) -> Option[Text]` | `db_text` of a column |
+| `db_row_bool(row, col)` | `(Map[Text, DbValue], Text) -> Option[Bool]` | `db_bool` of a column |
+| `db_row_is_null(row, col)` | `(Map[Text, DbValue], Text) -> Bool` | True if the column is NULL (a missing column is not) |
 
 ### std.option
 

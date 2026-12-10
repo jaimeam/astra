@@ -15,7 +15,7 @@ Starting with v1.0, Astra makes the following stability promises:
 3. **Standard library is stable.** Public functions and types in `std.*` modules will
    not be removed or change their signatures. New functions and modules may be added.
 
-4. **Effect names are stable.** The built-in effects (Console, Fs, Net, Clock, Rand, Env)
+4. **Effect names are stable.** The built-in effects (Console, Fs, Net, Clock, Rand, Env, Db)
    and their methods will not be removed or change their signatures. New effects and
    methods may be added.
 

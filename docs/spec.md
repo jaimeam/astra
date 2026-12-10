@@ -443,9 +443,9 @@ property "list reverse is involutory"
 
 See [stdlib.md](stdlib.md) for the complete API reference.
 
-15 modules: `std.core`, `std.prelude`, `std.option`, `std.result`, `std.error`,
+16 modules: `std.core`, `std.prelude`, `std.option`, `std.result`, `std.error`,
 `std.list`, `std.collections`, `std.iter`, `std.string`, `std.math`, `std.io`,
-`std.json`, `std.regex`, `std.datetime`, `std.path`.
+`std.json`, `std.regex`, `std.datetime`, `std.path`, `std.db`.
 
 ## 13. Future Work (v1.1)
 

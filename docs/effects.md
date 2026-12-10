@@ -88,7 +88,7 @@ fn fetch_and_log(url: Text) -> Text
 
 ## Built-in Effects
 
-Astra provides six built-in effects, each granting access to a specific capability:
+Astra provides seven built-in effects, each granting access to a specific capability:
 
 ### Console — Terminal I/O
 
@@ -170,6 +170,30 @@ fn get_config() -> Text effects(Env) {
 |--------|-----------|-------------|
 | `Env.get(key)` | `(Text) -> Text` | Get environment variable |
 | `Env.args()` | `() -> List[Text]` | Get command-line arguments |
+
+### Db — SQLite Database
+
+```astra
+import std.db.{DbValue, DbInt, DbText, db_row_text}
+
+fn user_name(id: Int) -> Result[Option[Text], Text] effects(Db) {
+  let rows = Db.query("SELECT name FROM users WHERE id = ?", [DbInt(id)])?
+  Ok(match rows.get(0) {
+    Some(row) => db_row_text(row, "name")
+    None => None
+  })
+}
+```
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `Db.open(path)` | `(Text) -> Result[Unit, Text]` | Open or create a SQLite file (`":memory:"` for in-memory) |
+| `Db.exec(sql, params)` | `(Text, List[DbValue]) -> Result[Int, Text]` | Run one statement; rows changed |
+| `Db.query(sql, params)` | `(Text, List[DbValue]) -> Result[List[Map[Text, DbValue]], Text]` | Run one query; one map per row |
+
+`DbValue` comes from `std.db`; see `docs/stdlib.md`. In tests `Db` is not
+available yet (`E4004`): keep database code in a thin shell and test the pure
+logic around it.
 
 ## Effect Propagation
 
