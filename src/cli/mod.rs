@@ -1446,6 +1446,9 @@ fn run_program(file: &PathBuf, args: &[String]) -> Result<(), Box<dyn std::error
     let mut interpreter = Interpreter::with_capabilities(capabilities);
     configure_search_paths(&mut interpreter, file.parent());
     match interpreter.eval_module(&module) {
+        // `main` returning `Err(e)` (directly or through `?`) exits with
+        // status 1 and prints `Error: <e>` to stderr.
+        Ok(Value::Err(inner)) => Err(crate::interpreter::format_value(&inner).into()),
         Ok(_) => Ok(()),
         Err(e) => {
             let trace = interpreter.format_stack_trace();

@@ -182,6 +182,13 @@ impl Interpreter {
                     return self.call_function(right_val, vec![left_val]);
                 }
                 let left_val = self.eval_expr(left)?;
+                // `and`/`or` short-circuit: the right side is evaluated
+                // only when the left side does not decide the result.
+                match (op, &left_val) {
+                    (BinaryOp::And, Value::Bool(false)) => return Ok(Value::Bool(false)),
+                    (BinaryOp::Or, Value::Bool(true)) => return Ok(Value::Bool(true)),
+                    _ => {}
+                }
                 let right_val = self.eval_expr(right)?;
                 self.eval_binary_op(*op, &left_val, &right_val)
                     .map_err(|e| {

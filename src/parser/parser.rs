@@ -16,6 +16,10 @@ pub struct Parser<'a> {
     errors: DiagnosticBag,
     peeked: Option<Token>,
     peeked2: Option<Token>,
+    /// End line of the last consumed token. A `(` or `[` that starts a new
+    /// line begins a new expression instead of calling or indexing the
+    /// previous one.
+    prev_end_line: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -27,6 +31,7 @@ impl<'a> Parser<'a> {
             errors: DiagnosticBag::new(),
             peeked: None,
             peeked2: None,
+            prev_end_line: 0,
         }
     }
 
@@ -1061,7 +1066,7 @@ impl<'a> Parser<'a> {
         let mut expr = self.parse_primary_expr()?;
 
         loop {
-            if self.check(TokenKind::LParen) {
+            if self.check(TokenKind::LParen) && self.next_on_same_line() {
                 let start_span = self.expr_span(&expr);
                 self.advance();
                 let mut args = Vec::new();
@@ -1167,7 +1172,7 @@ impl<'a> Parser<'a> {
                 };
             }
             // E2: Index access: expr[index]
-            else if self.check(TokenKind::LBracket) {
+            else if self.check(TokenKind::LBracket) && self.next_on_same_line() {
                 let start_span = self.expr_span(&expr);
                 self.advance();
                 let index = self.parse_expr()?;
@@ -2076,7 +2081,7 @@ impl<'a> Parser<'a> {
     }
 
     fn advance(&mut self) -> Token {
-        if let Some(token) = self.peeked.take() {
+        let token = if let Some(token) = self.peeked.take() {
             // Move peeked2 into peeked if it exists
             if self.peeked2.is_some() {
                 self.peeked = self.peeked2.take();
@@ -2084,7 +2089,15 @@ impl<'a> Parser<'a> {
             token
         } else {
             self.lexer.next_token()
-        }
+        };
+        self.prev_end_line = token.span.end_line;
+        token
+    }
+
+    /// True when the next token starts on the line where the previous
+    /// token ended (used so `(`/`[` on a new line is not a call/index).
+    fn next_on_same_line(&mut self) -> bool {
+        self.peek().span.start_line == self.prev_end_line
     }
 
     fn is_eof(&mut self) -> bool {

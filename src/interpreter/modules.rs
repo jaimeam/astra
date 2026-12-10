@@ -386,8 +386,9 @@ impl Interpreter {
                 self.env.push_scope();
                 let result = self.eval_block(&body.block);
                 self.env.pop_scope();
-                // Handle early returns from ? operator
+                // `return` ends `main` like any function; `?` returns early.
                 return match result {
+                    Err(e) if e.is_return => Ok(e.get_early_return().unwrap_or(Value::Unit)),
                     Err(e) if e.is_early_return() => Ok(e.get_early_return().unwrap()),
                     other => other,
                 };

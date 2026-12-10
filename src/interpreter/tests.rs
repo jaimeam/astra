@@ -4260,3 +4260,82 @@ fn test_net_request_default_capability_refuses() {
     let value = eval_with_net(source, Box::new(OldNet)).expect("eval");
     assert!(matches!(value, Value::Bool(true)), "got {:?}", value);
 }
+
+#[test]
+fn test_and_or_short_circuit_skip_side_effects() {
+    let source = r#"
+module example
+
+fn boom() -> Bool {
+  assert(false, "right side must not run")
+  true
+}
+
+fn main() -> Bool {
+  let a = true or boom()
+  let b = false and boom()
+  a and not b
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Bool(true)), "{:?}", result);
+}
+
+#[test]
+fn test_and_guards_an_index() {
+    let source = r#"
+module example
+
+fn main() -> Bool {
+  let xs = [1]
+  xs.len() > 1 and xs[1] == 0
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Bool(false)), "{:?}", result);
+}
+
+#[test]
+fn test_and_or_still_evaluate_right_side_when_needed() {
+    let source = r#"
+module example
+
+fn main() -> Bool {
+  let xs = [1, 0]
+  (xs.len() > 1 and xs[1] == 0) and (false or xs[0] == 1)
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Bool(true)), "{:?}", result);
+}
+
+#[test]
+fn test_return_in_main_ends_main() {
+    let source = r#"
+module example
+
+fn main() -> Int {
+  if true {
+    return 7
+  }
+  assert(false, "unreachable")
+  0
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Int(7)), "{:?}", result);
+}
+
+#[test]
+fn test_paren_on_new_line_is_not_a_call() {
+    let source = r#"
+module example
+
+fn main() -> Int {
+  let a = 2
+  (a + 1) * 3
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Int(9)), "{:?}", result);
+}

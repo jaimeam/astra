@@ -609,6 +609,28 @@ impl Formatter {
         self.newline();
     }
 
+    /// Format `expr` as an operand of a context that needs at least
+    /// `min_prec`, wrapping it in parentheses when it binds more loosely.
+    fn format_operand(&mut self, expr: &Expr, min_prec: u8) {
+        if expr_prec(expr) < min_prec {
+            self.write("(");
+            self.format_expr(expr);
+            self.write(")");
+        } else {
+            self.format_expr(expr);
+        }
+    }
+
+    /// Like `format_operand`, for an operand with nothing printed after it
+    /// inside the parent: forms that end with `}` need no parentheses there.
+    fn format_right_operand(&mut self, expr: &Expr, min_prec: u8) {
+        if ends_with_brace(expr) {
+            self.format_expr(expr);
+        } else {
+            self.format_operand(expr, min_prec);
+        }
+    }
+
     fn format_expr(&mut self, expr: &Expr) {
         match expr {
             Expr::IntLit { value, .. } => {
@@ -649,25 +671,28 @@ impl Formatter {
                 self.write(" }");
             }
             Expr::FieldAccess { expr, field, .. } => {
-                self.format_expr(expr);
+                self.format_operand(expr, PREC_POSTFIX);
                 self.write(".");
                 self.write(field);
             }
             Expr::Binary {
                 op, left, right, ..
             } => {
-                self.format_expr(left);
+                let prec = binary_prec(op);
+                // Left-associative: the left child may bind as loosely as
+                // the parent, the right child must bind tighter.
+                self.format_operand(left, prec);
                 self.write(" ");
                 self.write(op.as_str());
                 self.write(" ");
-                self.format_expr(right);
+                self.format_right_operand(right, prec + 1);
             }
             Expr::Unary { op, expr, .. } => {
                 self.write(op.as_str());
-                self.format_expr(expr);
+                self.format_right_operand(expr, PREC_UNARY);
             }
             Expr::Call { func, args, .. } => {
-                self.format_expr(func);
+                self.format_operand(func, PREC_POSTFIX);
                 self.write("(");
                 for (i, arg) in args.iter().enumerate() {
                     if i > 0 {
@@ -683,7 +708,7 @@ impl Formatter {
                 args,
                 ..
             } => {
-                self.format_expr(receiver);
+                self.format_operand(receiver, PREC_POSTFIX);
                 self.write(".");
                 self.write(method);
                 self.write("(");
@@ -710,7 +735,12 @@ impl Formatter {
                     match else_expr.as_ref() {
                         Expr::If { .. } => self.format_expr(else_expr),
                         Expr::Block { block, .. } => self.format_block(block),
-                        _ => self.format_expr(else_expr),
+                        // `if c then a else b` form: print as a block.
+                        _ => {
+                            self.write("{ ");
+                            self.format_expr(else_expr);
+                            self.write(" }");
+                        }
                     }
                 }
             }
@@ -743,13 +773,13 @@ impl Formatter {
                 self.format_block(block);
             }
             Expr::Try { expr, .. } => {
-                self.format_expr(expr);
+                self.format_operand(expr, PREC_POSTFIX);
                 self.write("?");
             }
             Expr::TryElse {
                 expr, else_expr, ..
             } => {
-                self.format_expr(expr);
+                self.format_operand(expr, PREC_POSTFIX);
                 self.write(" ?else ");
                 self.format_expr(else_expr);
             }
@@ -867,23 +897,23 @@ impl Formatter {
                 inclusive,
                 ..
             } => {
-                self.format_expr(start);
+                self.format_operand(start, PREC_RANGE);
                 if *inclusive {
                     self.write("..=");
                 } else {
                     self.write("..");
                 }
-                self.format_expr(end);
+                self.format_right_operand(end, PREC_RANGE + 1);
             }
             Expr::IndexAccess { expr, index, .. } => {
-                self.format_expr(expr);
+                self.format_operand(expr, PREC_POSTFIX);
                 self.write("[");
                 self.format_expr(index);
                 self.write("]");
             }
             Expr::Await { expr, .. } => {
                 self.write("await ");
-                self.format_expr(expr);
+                self.format_right_operand(expr, PREC_UNARY);
             }
             Expr::Hole { .. } => {
                 self.write("???");
@@ -1137,4 +1167,64 @@ fn format_float(value: f64) -> String {
     } else {
         s
     }
+}
+
+// Expression precedence, matching `Parser::parse_binary_expr`: pipe 0,
+// range 1, `or` 2, `and` 3, equality 4, comparison 5, additive 6,
+// multiplicative 7; then prefix operators and postfix forms.
+const PREC_OPEN: u8 = 0;
+const PREC_RANGE: u8 = 1;
+const PREC_UNARY: u8 = 8;
+const PREC_POSTFIX: u8 = 9;
+const PREC_ATOM: u8 = 10;
+
+fn binary_prec(op: &BinaryOp) -> u8 {
+    match op {
+        BinaryOp::Pipe => 0,
+        BinaryOp::Or => 2,
+        BinaryOp::And => 3,
+        BinaryOp::Eq | BinaryOp::Ne => 4,
+        BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => 5,
+        BinaryOp::Add | BinaryOp::Sub => 6,
+        BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => 7,
+    }
+}
+
+/// How tightly an expression binds when printed without parentheses.
+/// Brace-delimited and open-ended forms (`if`, `match`, lambdas, blocks,
+/// loops, `x ?else y`) count as loosest, so they are parenthesised whenever
+/// they are an operand or a postfix receiver.
+fn expr_prec(expr: &Expr) -> u8 {
+    match expr {
+        Expr::Binary { op, .. } => binary_prec(op),
+        Expr::Range { .. } => PREC_RANGE,
+        Expr::Unary { .. } | Expr::Await { .. } => PREC_UNARY,
+        Expr::Call { .. }
+        | Expr::MethodCall { .. }
+        | Expr::FieldAccess { .. }
+        | Expr::IndexAccess { .. }
+        | Expr::Try { .. } => PREC_POSTFIX,
+        Expr::If { .. }
+        | Expr::Match { .. }
+        | Expr::Block { .. }
+        | Expr::Lambda { .. }
+        | Expr::ForIn { .. }
+        | Expr::While { .. }
+        | Expr::TryElse { .. } => PREC_OPEN,
+        _ => PREC_ATOM,
+    }
+}
+
+/// Forms that end with a closing brace, so nothing after them can be parsed
+/// as part of them.
+fn ends_with_brace(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::If { .. }
+            | Expr::Match { .. }
+            | Expr::Block { .. }
+            | Expr::Lambda { .. }
+            | Expr::ForIn { .. }
+            | Expr::While { .. }
+    )
 }

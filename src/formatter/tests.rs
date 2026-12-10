@@ -379,3 +379,67 @@ fn test_fmt_comment_inside_one_line_expression_is_moved_not_lost() {
     assert!(out.contains("# one"), "{}", out);
     assert!(out.contains("# two next"), "{}", out);
 }
+
+/// Format `body` inside a function, check the output is idempotent and
+/// return the formatted body line (the function's last expression).
+fn fmt_expr(expr: &str) -> String {
+    let src = format!("module m\n\nfn f(a: Int, b: Int, c: Int, p: Bool, q: Bool, r: Bool, xs: List[Int]) -> Int {{\n  {}\n}}\n", expr);
+    let once = format_source(&src);
+    let twice = format_source(&once);
+    assert_eq!(once, twice, "formatting is not idempotent:\n{}", once);
+    once
+}
+
+#[test]
+fn test_fmt_keeps_parentheses_that_change_precedence() {
+    for expr in [
+        "p and (q or r)",
+        "(a + b) * c",
+        "a - (b - c)",
+        "a / (b * c)",
+        "-(a - b)",
+        "not (p and q)",
+        "(p or q) == r",
+        "(0..a).len()",
+        "(a + b).abs()",
+    ] {
+        let out = fmt_expr(expr);
+        assert!(
+            out.contains(expr),
+            "lost parentheses in `{}`:\n{}",
+            expr,
+            out
+        );
+    }
+}
+
+#[test]
+fn test_fmt_drops_redundant_parentheses() {
+    let out = fmt_expr("(a * b) + (c)");
+    assert!(out.contains("a * b + c"), "{}", out);
+    let out = fmt_expr("(p and q) or r");
+    assert!(out.contains("p and q or r"), "{}", out);
+    let out = fmt_expr("a - (b) - c");
+    assert!(out.contains("a - b - c"), "{}", out);
+}
+
+#[test]
+fn test_fmt_keeps_parentheses_around_if_receiver() {
+    let out = fmt_expr("(if p { xs } else { [] }).concat([1])");
+    assert!(out.contains("(if p {"), "{}", out);
+    assert!(out.contains("}).concat([1])"), "{}", out);
+}
+
+#[test]
+fn test_fmt_keeps_parentheses_around_try_else_operand() {
+    let out = fmt_expr("(xs.get(0) ?else 0) + 1");
+    assert!(out.contains("(xs.get(0) ?else 0) + 1"), "{}", out);
+}
+
+#[test]
+fn test_fmt_parenthesised_statement_is_not_a_call() {
+    // `(` at the start of a line begins a new expression, so the formatter
+    // may print a parenthesised expression after a `let`.
+    let out = fmt_expr("let d = a\n  (d + b) * c");
+    assert!(out.contains("let d = a\n  (d + b) * c"), "{}", out);
+}
