@@ -1323,6 +1323,7 @@ fn run_program(file: &PathBuf, args: &[String]) -> Result<(), Box<dyn std::error
         net: Some(Box::new(RealNet)),
         clock: Some(Box::new(RealClock)),
         rand: Some(Box::new(RealRand::new())),
+        db: Some(Box::new(crate::interpreter::SqliteDb::new())),
     };
 
     // Create interpreter and run

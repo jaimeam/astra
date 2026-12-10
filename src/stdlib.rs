@@ -7,6 +7,7 @@ pub fn embedded_source(name: &str) -> Option<&'static str> {
         "collections" => include_str!("../stdlib/collections.astra"),
         "core" => include_str!("../stdlib/core.astra"),
         "datetime" => include_str!("../stdlib/datetime.astra"),
+        "db" => include_str!("../stdlib/db.astra"),
         "error" => include_str!("../stdlib/error.astra"),
         "io" => include_str!("../stdlib/io.astra"),
         "iter" => include_str!("../stdlib/iter.astra"),

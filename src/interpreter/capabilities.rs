@@ -137,6 +137,29 @@ pub trait EnvCapability {
     fn args(&self) -> Vec<String>;
 }
 
+/// A value crossing the `Db` boundary: a bound parameter or a result cell.
+/// Astra's `DbBool` is sent as `Int` (SQLite has no boolean type).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DbCell {
+    Int(i64),
+    Float(f64),
+    Text(String),
+    Null,
+}
+
+/// One result row: `(column name, value)` in column order.
+pub type DbRow = Vec<(String, DbCell)>;
+
+/// Capability interface for Db effect (one connection per capability).
+pub trait DbCapability {
+    /// Open (or create) the database at `path`, replacing any open connection.
+    fn open(&self, path: &str) -> Result<(), String>;
+    /// Run one statement with bound parameters; returns the rows changed.
+    fn exec(&self, sql: &str, params: &[DbCell]) -> Result<i64, String>;
+    /// Run one query with bound parameters; returns every row.
+    fn query(&self, sql: &str, params: &[DbCell]) -> Result<Vec<DbRow>, String>;
+}
+
 /// Runtime capabilities
 #[derive(Default)]
 pub struct Capabilities {
@@ -146,6 +169,7 @@ pub struct Capabilities {
     pub rand: Option<Box<dyn RandCapability>>,
     pub console: Option<Box<dyn ConsoleCapability>>,
     pub env: Option<Box<dyn EnvCapability>>,
+    pub db: Option<Box<dyn DbCapability>>,
 }
 
 /// Mock console capability for testing

@@ -19,6 +19,8 @@ pub enum Effect {
     Env,
     /// Console I/O capability
     Console,
+    /// Database (SQLite) access capability
+    Db,
     /// Custom user-defined effect
     Custom(String),
 }
@@ -33,6 +35,7 @@ impl Effect {
             "Rand" => Some(Effect::Rand),
             "Env" => Some(Effect::Env),
             "Console" => Some(Effect::Console),
+            "Db" => Some(Effect::Db),
             _ => Some(Effect::Custom(name.to_string())),
         }
     }
@@ -46,6 +49,7 @@ impl Effect {
             Effect::Rand => "Rand",
             Effect::Env => "Env",
             Effect::Console => "Console",
+            Effect::Db => "Db",
             Effect::Custom(name) => name,
         }
     }

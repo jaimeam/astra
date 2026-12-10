@@ -34,6 +34,7 @@ impl Interpreter {
                 "Clock" => self.call_clock_method(method, args),
                 "Rand" => self.call_rand_method(method, args),
                 "Env" => self.call_env_method(method, args),
+                "Db" => self.call_db_method(method, args),
                 "Map" => self.call_map_static_method(method, args),
                 "Set" => self.call_set_static_method(method, args),
                 // P6.2: User-defined effect dispatch

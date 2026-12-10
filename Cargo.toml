@@ -38,6 +38,9 @@ regex = "1"
 # File watching (for --watch mode)
 notify = "6"
 
+# SQLite (for the Db effect); `bundled` compiles SQLite in, no system library needed
+rusqlite = { version = "0.44", features = ["bundled"] }
+
 [dev-dependencies]
 insta = { version = "1", features = ["json"] }
 proptest = "1"

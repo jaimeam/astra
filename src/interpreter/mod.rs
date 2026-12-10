@@ -3,6 +3,7 @@
 //! Executes Astra code with capability-controlled effects.
 
 pub mod capabilities;
+pub mod db;
 pub mod environment;
 pub mod error;
 mod json;
@@ -18,6 +19,7 @@ use std::path::PathBuf;
 use crate::parser::ast::*;
 
 pub use capabilities::*;
+pub use db::SqliteDb;
 pub use environment::Environment;
 pub use error::{check_arity, CallFrame, RuntimeError};
 pub use pattern::match_pattern;
@@ -130,7 +132,7 @@ impl Interpreter {
             Expr::Ident { name, .. } => {
                 // Check for effect names first
                 match name.as_str() {
-                    "Console" | "Fs" | "Net" | "Clock" | "Rand" | "Env" | "Map" | "Set" => {
+                    "Console" | "Fs" | "Net" | "Clock" | "Rand" | "Env" | "Db" | "Map" | "Set" => {
                         Ok(Value::Effect(name.clone()))
                     }
                     // Option/Result constructors

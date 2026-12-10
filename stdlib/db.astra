@@ -1,0 +1,143 @@
+module std.db
+
+## A value passed to or read from the database by the `Db` effect.
+## SQLite has no boolean: `DbBool(b)` is stored as 1/0 and reads back as `DbInt`.
+enum DbValue =
+  | DbInt(value: Int)
+  | DbFloat(value: Float)
+  | DbText(value: Text)
+  | DbBool(value: Bool)
+  | DbNull
+
+## The integer inside a `DbInt`, or None.
+public fn db_int(v: DbValue) -> Option[Int]
+{
+  match v {
+    DbInt(n) => Some(n)
+    DbFloat(_) => None
+    DbText(_) => None
+    DbBool(_) => None
+    DbNull => None
+  }
+}
+
+## The number inside a `DbFloat` (or a `DbInt`, widened), or None.
+public fn db_float(v: DbValue) -> Option[Float]
+{
+  match v {
+    DbFloat(x) => Some(x)
+    DbInt(n) => Some(to_float(n))
+    DbText(_) => None
+    DbBool(_) => None
+    DbNull => None
+  }
+}
+
+## The text inside a `DbText`, or None.
+public fn db_text(v: DbValue) -> Option[Text]
+{
+  match v {
+    DbText(t) => Some(t)
+    DbInt(_) => None
+    DbFloat(_) => None
+    DbBool(_) => None
+    DbNull => None
+  }
+}
+
+## A boolean from a `DbBool` or a `DbInt` (0 is false, anything else true), or None.
+public fn db_bool(v: DbValue) -> Option[Bool]
+{
+  match v {
+    DbBool(b) => Some(b)
+    DbInt(n) => Some(n != 0)
+    DbFloat(_) => None
+    DbText(_) => None
+    DbNull => None
+  }
+}
+
+## True if the value is `DbNull`.
+public fn db_is_null(v: DbValue) -> Bool
+{
+  match v {
+    DbNull => true
+    DbInt(_) => false
+    DbFloat(_) => false
+    DbText(_) => false
+    DbBool(_) => false
+  }
+}
+
+## The integer in column `col` of a `Db.query` row, or None (missing column or other kind).
+public fn db_row_int(row: Map[Text, DbValue], col: Text) -> Option[Int]
+{
+  match row.get(col) {
+    Some(v) => db_int(v)
+    None => None
+  }
+}
+
+## The number in column `col` of a `Db.query` row, or None.
+public fn db_row_float(row: Map[Text, DbValue], col: Text) -> Option[Float]
+{
+  match row.get(col) {
+    Some(v) => db_float(v)
+    None => None
+  }
+}
+
+## The text in column `col` of a `Db.query` row, or None.
+public fn db_row_text(row: Map[Text, DbValue], col: Text) -> Option[Text]
+{
+  match row.get(col) {
+    Some(v) => db_text(v)
+    None => None
+  }
+}
+
+## The boolean in column `col` of a `Db.query` row (0 is false), or None.
+public fn db_row_bool(row: Map[Text, DbValue], col: Text) -> Option[Bool]
+{
+  match row.get(col) {
+    Some(v) => db_bool(v)
+    None => None
+  }
+}
+
+## True if column `col` of a `Db.query` row is NULL. A missing column is not NULL.
+public fn db_row_is_null(row: Map[Text, DbValue], col: Text) -> Bool
+{
+  match row.get(col) {
+    Some(v) => db_is_null(v)
+    None => false
+  }
+}
+
+test "db_int and db_text read only their own variant" {
+  assert_eq(db_int(DbInt(3)), Some(3))
+  assert_eq(db_int(DbText("3")), None)
+  assert_eq(db_text(DbText("a")), Some("a"))
+  assert_eq(db_text(DbNull), None)
+}
+
+test "db_float widens ints and db_bool reads 0 and 1" {
+  assert_eq(db_float(DbInt(2)), Some(2.0))
+  assert_eq(db_float(DbFloat(1.5)), Some(1.5))
+  assert_eq(db_bool(DbInt(0)), Some(false))
+  assert_eq(db_bool(DbInt(1)), Some(true))
+  assert_eq(db_bool(DbBool(true)), Some(true))
+  assert_eq(db_bool(DbText("true")), None)
+}
+
+test "row helpers read columns and treat a missing column as None" {
+  let row = Map.new().set("id", DbInt(7)).set("name", DbText("Ana")).set("note", DbNull)
+  assert_eq(db_row_int(row, "id"), Some(7))
+  assert_eq(db_row_text(row, "name"), Some("Ana"))
+  assert_eq(db_row_text(row, "missing"), None)
+  assert_eq(db_row_float(row, "id"), Some(7.0))
+  assert_eq(db_row_bool(row, "id"), Some(true))
+  assert(db_row_is_null(row, "note"))
+  assert(not db_row_is_null(row, "missing"))
+  assert(db_is_null(DbNull))
+}

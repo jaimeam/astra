@@ -10,7 +10,7 @@
 use super::{Type, TypeChecker};
 
 /// Names of the built-in effects.
-pub(crate) const BUILTIN_EFFECTS: &[&str] = &["Console", "Fs", "Net", "Clock", "Rand", "Env"];
+pub(crate) const BUILTIN_EFFECTS: &[&str] = &["Console", "Fs", "Net", "Clock", "Rand", "Env", "Db"];
 
 /// Names handled by the interpreter's built-in function dispatch.
 pub(crate) const BUILTIN_FUNCTIONS: &[&str] = &[
@@ -105,6 +105,11 @@ pub(crate) fn http_request_record() -> Type {
         ("body".to_string(), Type::Text),
         ("timeout_ms".to_string(), Type::Int),
     ])
+}
+
+/// The `DbValue` enum from `std.db` (parameters and cells of `Db` calls).
+pub(crate) fn db_value() -> Type {
+    Type::Named("DbValue".to_string(), Vec::new())
 }
 
 /// Success record of `Net.request`.
@@ -210,6 +215,15 @@ impl TypeChecker {
             ("Rand", "float") => Sig::new(vec![], Type::Float),
             ("Env", "get") => Sig::new(vec![Type::Text], opt(Type::Text)),
             ("Env", "args") => Sig::new(vec![], list(Type::Text)),
+            ("Db", "open") => Sig::new(vec![Type::Text], res(Type::Unit, Type::Text)),
+            ("Db", "exec") => Sig::new(
+                vec![Type::Text, list(db_value())],
+                res(Type::Int, Type::Text),
+            ),
+            ("Db", "query") => Sig::new(
+                vec![Type::Text, list(db_value())],
+                res(list(Type::map(Type::Text, db_value())), Type::Text),
+            ),
             _ => return None,
         };
         Some(sig)
@@ -224,6 +238,7 @@ impl TypeChecker {
             "Clock" => &["now", "sleep", "today"],
             "Rand" => &["int", "bool", "float"],
             "Env" => &["get", "args"],
+            "Db" => &["open", "exec", "query"],
             "Map" => &["new", "from"],
             "Set" => &["new", "from"],
             _ => &[],

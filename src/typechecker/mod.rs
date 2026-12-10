@@ -626,6 +626,7 @@ pub(crate) const KNOWN_STDLIB_MODULES: &[&str] = &[
     "collections",
     "core",
     "datetime",
+    "db",
     "error",
     "io",
     "iter",
