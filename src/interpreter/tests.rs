@@ -1614,6 +1614,66 @@ fn main() -> Text {
     );
 }
 
+#[test]
+fn test_match_arm_block_with_lone_assignment_assigns() {
+    // `{` newline `n = n + v` newline `}` is a block, not a record literal.
+    let source = r#"
+module example
+
+fn main() -> Int {
+  let mut n = 0
+  for x in [1, 2] {
+    match Some(x) {
+      Some(v) => {
+        n = n + v
+      }
+      None => {  }
+    }
+  }
+  n
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Int(3)), "got {:?}", result);
+}
+
+#[test]
+fn test_let_block_with_lone_assignment_assigns() {
+    let source = r#"
+module example
+
+fn main() -> Int {
+  let mut n = 1
+  let _u = {
+    n = 5
+  }
+  n
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Int(5)), "got {:?}", result);
+}
+
+#[test]
+fn test_single_field_record_forms_stay_records() {
+    // One line, or several lines with a trailing comma: record literal.
+    let source = r#"
+module example
+
+fn main() -> Int {
+  let a = { n = 2 }
+  let b = {
+    n = 3,
+  }
+  let c = { n = 4
+  }
+  a.n + b.n + c.n
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Int(9)), "got {:?}", result);
+}
+
 // =========================================================================
 // Generic function tests
 // =========================================================================

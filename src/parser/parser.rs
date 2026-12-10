@@ -1355,6 +1355,8 @@ impl<'a> Parser<'a> {
     fn parse_brace_expr(&mut self) -> Result<Expr, Diagnostic> {
         let start_span = self.current_span();
         self.expect(TokenKind::LBrace)?;
+        // A first element on a new line after `{` marks a multi-line form.
+        let first_on_new_line = !self.next_on_same_line();
 
         // Empty braces: `{}` → empty record
         if self.check(TokenKind::RBrace) {
@@ -1438,8 +1440,13 @@ impl<'a> Parser<'a> {
                         span: start_span.merge(&end_span),
                         fields,
                     });
-                } else if self.check(TokenKind::RBrace) {
-                    // Single-field record: `{ name = expr }`
+                } else if self.check(TokenKind::RBrace)
+                    && !(first_on_new_line && !self.next_on_same_line())
+                {
+                    // Single-field record: `{ name = expr }`. Written over
+                    // several lines with no comma (`{` newline `name = expr`
+                    // newline `}`) it is instead a block holding one
+                    // assignment, handled below.
                     self.advance();
                     let end_span = self.current_span();
                     return Ok(Expr::Record {

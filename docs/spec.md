@@ -111,6 +111,24 @@ import std.path.{basename, extension}
 | `Result[T, E]` | Success or error: `Ok(T)` or `Err(E)` | `Ok(42)`, `Err("fail")` |
 | `(T) -> U` | Function type | `fn(x: Int) -> Int { x + 1 }` |
 
+A `{ name = expr }` with a single field and no comma is a record literal when
+the field starts on the line of the `{` or the `}` is on the line where the
+value ends. When both the field and the `}` are on their own lines it is a
+block holding one assignment:
+
+```astra
+let r = { n = 1 }        # record
+let s = {
+  n = 1,
+}                        # record (comma)
+match opt {
+  Some(v) => {
+    n = n + v            # block: assigns to the mutable `n`
+  }
+  None => {}
+}
+```
+
 ### 3.3 User-Defined Types
 
 #### Type Aliases

@@ -41,6 +41,12 @@ type mismatch on the paths the checker types. See
 
 ### Fixed
 
+- In expression position (match arms, `let x = { ... }`), a block whose only
+  statement is an assignment, written over several lines (`{` newline
+  `n = n + v` newline `}`), parsed as a one-field record literal, so the
+  assignment silently never ran. It is now a block. A one-field record is
+  `{ n = v }` on one line, or any layout with a comma (`{` newline `n = v,`
+  newline `}`).
 - Positional patterns on enum variants with several fields bound the fields
   in alphabetical order of their names instead of declaration order, so
   `Pair(z, a)` for `| Pair(zeta: Int, alpha: Text)` got `z = "a"` at run time

@@ -443,3 +443,23 @@ fn test_fmt_parenthesised_statement_is_not_a_call() {
     let out = fmt_expr("let d = a\n  (d + b) * c");
     assert!(out.contains("let d = a\n  (d + b) * c"), "{}", out);
 }
+
+#[test]
+fn test_format_lone_assignment_block_stays_multiline() {
+    let src = "module example\n\nfn main() -> Int {\n  let mut n = 0\n  match Some(1) {\n    Some(v) => {\n      n = n + v\n    }\n    None => {}\n  }\n  n\n}\n";
+    let output = format_source(src);
+    assert!(
+        output.contains("Some(v) => {\n      n = n + v\n    }"),
+        "got:\n{}",
+        output
+    );
+    assert_eq!(format_source(&output), output, "formatter not idempotent");
+}
+
+#[test]
+fn test_format_single_field_record_stays_one_line() {
+    let src = "module example\n\nfn main() -> Int {\n  let r = {\n    n = 1,\n  }\n  r.n\n}\n";
+    let output = format_source(src);
+    assert!(output.contains("let r = { n = 1 }"), "got:\n{}", output);
+    assert_eq!(format_source(&output), output, "formatter not idempotent");
+}
