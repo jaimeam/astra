@@ -537,6 +537,19 @@ impl Interpreter {
                                 }
                             };
                         }
+                        "json_try_parse" => {
+                            check_arity(args, 1)?;
+                            let val = self.eval_expr(&args[0])?;
+                            return match val {
+                                Value::Text(s) => Ok(match json_parse_value(&s) {
+                                    Ok(v) => Value::Ok(Box::new(v)),
+                                    Err(e) => Value::Err(Box::new(Value::Text(e.message))),
+                                }),
+                                _ => {
+                                    Err(RuntimeError::type_mismatch("Text", &format!("{:?}", val)))
+                                }
+                            };
+                        }
                         "json_stringify" => {
                             check_arity(args, 1)?;
                             let val = self.eval_expr(&args[0])?;

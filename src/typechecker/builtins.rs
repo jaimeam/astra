@@ -40,6 +40,7 @@ pub(crate) const BUILTIN_FUNCTIONS: &[&str] = &[
     "current_time_millis",
     "get_env",
     "json_parse",
+    "json_try_parse",
     "json_stringify",
     "regex_match",
     "regex_find_all",
@@ -157,6 +158,7 @@ impl TypeChecker {
             "current_time_millis" => Sig::new(vec![], Type::Int).with_effect("Clock"),
             "get_env" => Sig::new(vec![Type::Text], opt(Type::Text)).with_effect("Env"),
             "json_parse" => Sig::new(vec![Type::Text], Type::Json),
+            "json_try_parse" => Sig::new(vec![Type::Text], res(Type::Json, Type::Text)),
             "json_stringify" => {
                 let a = self.fresh();
                 Sig::new(vec![a], Type::Text)

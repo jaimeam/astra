@@ -1193,6 +1193,30 @@ fn parse_data() -> Json {
 }
 
 #[test]
+fn test_json_try_parse_returns_result() {
+    let source = r#"
+module example
+
+fn parse_data(s: Text) -> Result[Json, Text] {
+  json_try_parse(s)
+}
+"#;
+    assert!(check_module(source).is_ok());
+}
+
+#[test]
+fn test_json_try_parse_rejects_non_text() {
+    let source = r#"
+module example
+
+fn parse_data() -> Result[Json, Text] {
+  json_try_parse(42)
+}
+"#;
+    assert!(check_module(source).is_err());
+}
+
+#[test]
 fn test_json_stringify_returns_text() {
     let source = r#"
 module example

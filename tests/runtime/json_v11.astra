@@ -65,3 +65,17 @@ test "JSON roundtrip" {
   let stringified = json_stringify(parsed)
   assert_eq(stringified, json)
 }
+
+test "json_try_parse returns Ok for valid JSON" {
+  match json_try_parse("{\"a\": [1, 2]}") {
+    Ok(j) => assert_eq(j.a.len(), 2)
+    Err(e) => assert(false)
+  }
+}
+
+test "json_try_parse returns Err for malformed JSON" {
+  match json_try_parse("{\"a\": 1,") {
+    Ok(_) => assert(false)
+    Err(e) => assert(e.len() > 0)
+  }
+}

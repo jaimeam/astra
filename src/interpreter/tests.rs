@@ -3402,6 +3402,130 @@ fn main() -> Bool {
     assert!(matches!(result, Value::Bool(true)));
 }
 
+#[test]
+fn test_json_try_parse_ok() {
+    let source = r#"
+module example
+fn main() -> Int {
+  match json_try_parse("{\"a\": [1, 2, 3]}") {
+    Ok(j) => j.a.len()
+    Err(_) => 0 - 1
+  }
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Int(3)));
+}
+
+#[test]
+fn test_json_try_parse_malformed_is_err_value() {
+    for input in [
+        "{\\\"a\\\": 1,",
+        "",
+        "   ",
+        "[1, 2",
+        "{\\\"a\\\" 1}",
+        "nul",
+        "tru",
+        "-",
+        "\\\"abc",
+        "[1] x",
+        "@",
+        "{1: 2}",
+    ] {
+        let source = format!(
+            r#"
+module example
+fn main() -> Text {{
+  match json_try_parse("{}") {{
+    Ok(_) => "ok"
+    Err(e) => "err: " + e
+  }}
+}}
+"#,
+            input
+        );
+        let result = parse_and_eval(&source).unwrap();
+        match result {
+            Value::Text(s) => assert!(s.starts_with("err: "), "{:?} gave {}", input, s),
+            other => panic!("Expected Text for {:?}, got {:?}", input, other),
+        }
+    }
+}
+
+#[test]
+fn test_json_try_parse_error_does_not_echo_long_input() {
+    let long_tail = "x".repeat(500);
+    let source = format!(
+        r#"
+module example
+fn main() -> Text {{
+  match json_try_parse("[1] {}") {{
+    Ok(_) => "ok"
+    Err(e) => e
+  }}
+}}
+"#,
+        long_tail
+    );
+    let result = parse_and_eval(&source).unwrap();
+    match result {
+        Value::Text(s) => {
+            assert!(s.contains("trailing"), "{}", s);
+            assert!(s.len() < 120, "error too long: {}", s.len());
+        }
+        other => panic!("Expected Text, got {:?}", other),
+    }
+}
+
+#[test]
+fn test_json_try_parse_deep_nesting_is_err_not_crash() {
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    let source = format!(
+        r#"
+module example
+fn main() -> Text {{
+  match json_try_parse("{}") {{
+    Ok(_) => "ok"
+    Err(e) => e
+  }}
+}}
+"#,
+        deep
+    );
+    let result = parse_and_eval(&source).unwrap();
+    assert!(matches!(result, Value::Text(ref s) if s.contains("nesting")));
+}
+
+#[test]
+fn test_std_json_parse_returns_err_on_malformed() {
+    let source = r#"
+module example
+import std.json.{parse}
+
+fn main() -> Text {
+  match parse("[1, 2") {
+    Ok(_) => "ok"
+    Err(e) => "err"
+  }
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Text(ref s) if s == "err"));
+}
+
+#[test]
+fn test_json_parse_still_fails_hard_on_malformed() {
+    let source = r#"
+module example
+fn main() -> Int {
+  json_parse("{\"a\": 1,")
+}
+"#;
+    let err = parse_and_eval(source).unwrap_err();
+    assert_eq!(err.code, "E4016");
+}
+
 // --- Regex ---
 
 #[test]

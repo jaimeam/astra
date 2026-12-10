@@ -9,15 +9,29 @@ pub(super) fn json_parse_value(input: &str) -> Result<Value, RuntimeError> {
     if trimmed.is_empty() {
         return Err(RuntimeError::new("E4016", "Empty JSON input"));
     }
-    let (val, rest) = json_parse_inner(trimmed)?;
+    let (val, rest) = json_parse_inner(trimmed, 0)?;
     let rest = rest.trim();
     if !rest.is_empty() {
         return Err(RuntimeError::new(
             "E4016",
-            format!("Unexpected trailing content in JSON: {:?}", rest),
+            format!("Unexpected trailing content in JSON: {:?}", snippet(rest)),
         ));
     }
     Ok(val)
+}
+
+/// Maximum nesting of arrays and objects accepted by the parser. Deeper input
+/// is rejected with an error instead of overflowing the native stack.
+const MAX_JSON_DEPTH: usize = 128;
+
+/// At most 40 characters of `s`, for error messages: never echo large or
+/// sensitive payloads back in full.
+fn snippet(s: &str) -> String {
+    let mut out: String = s.chars().take(40).collect();
+    if s.chars().nth(40).is_some() {
+        out.push_str("...");
+    }
+    out
 }
 
 /// Stringify an Astra value to a JSON string
@@ -118,7 +132,7 @@ pub(super) fn json_stringify_value(value: &Value) -> String {
 }
 
 /// Recursive JSON parser — returns (Value, remaining_input)
-fn json_parse_inner(input: &str) -> Result<(Value, &str), RuntimeError> {
+fn json_parse_inner(input: &str, depth: usize) -> Result<(Value, &str), RuntimeError> {
     let input = input.trim_start();
     if input.is_empty() {
         return Err(RuntimeError::new("E4016", "Unexpected end of JSON"));
@@ -126,14 +140,21 @@ fn json_parse_inner(input: &str) -> Result<(Value, &str), RuntimeError> {
 
     match input.as_bytes()[0] {
         b'"' => json_parse_string(input),
-        b'{' => json_parse_object(input),
-        b'[' => json_parse_array(input),
+        b'{' | b'[' if depth >= MAX_JSON_DEPTH => Err(RuntimeError::new(
+            "E4016",
+            format!("JSON nesting deeper than {} levels", MAX_JSON_DEPTH),
+        )),
+        b'{' => json_parse_object(input, depth + 1),
+        b'[' => json_parse_array(input, depth + 1),
         b't' | b'f' => json_parse_bool(input),
         b'n' => json_parse_null(input),
         b'-' | b'0'..=b'9' => json_parse_number(input),
-        ch => Err(RuntimeError::new(
+        _ => Err(RuntimeError::new(
             "E4016",
-            format!("Unexpected character in JSON: '{}'", ch as char),
+            format!(
+                "Unexpected character in JSON: '{}'",
+                input.chars().next().unwrap_or(' ')
+            ),
         )),
     }
 }
@@ -184,7 +205,7 @@ fn json_parse_string(input: &str) -> Result<(Value, &str), RuntimeError> {
     Err(RuntimeError::new("E4016", "Unterminated JSON string"))
 }
 
-fn json_parse_object(input: &str) -> Result<(Value, &str), RuntimeError> {
+fn json_parse_object(input: &str, depth: usize) -> Result<(Value, &str), RuntimeError> {
     debug_assert!(input.starts_with('{'));
     let mut rest = input[1..].trim_start();
     let mut entries: Vec<(Value, Value)> = Vec::new();
@@ -214,7 +235,7 @@ fn json_parse_object(input: &str) -> Result<(Value, &str), RuntimeError> {
         rest = rest[1..].trim_start();
 
         // Parse value
-        let (val, after_val) = json_parse_inner(rest)?;
+        let (val, after_val) = json_parse_inner(rest, depth)?;
         entries.push((key_val, val));
         rest = after_val.trim_start();
 
@@ -234,7 +255,7 @@ fn json_parse_object(input: &str) -> Result<(Value, &str), RuntimeError> {
     Ok((Value::Map(sorted_map_from(entries)), rest))
 }
 
-fn json_parse_array(input: &str) -> Result<(Value, &str), RuntimeError> {
+fn json_parse_array(input: &str, depth: usize) -> Result<(Value, &str), RuntimeError> {
     debug_assert!(input.starts_with('['));
     let mut rest = input[1..].trim_start();
     let mut elements = Vec::new();
@@ -244,7 +265,7 @@ fn json_parse_array(input: &str) -> Result<(Value, &str), RuntimeError> {
     }
 
     loop {
-        let (val, after_val) = json_parse_inner(rest)?;
+        let (val, after_val) = json_parse_inner(rest, depth)?;
         elements.push(val);
         rest = after_val.trim_start();
 
@@ -347,5 +368,33 @@ fn json_parse_number(input: &str) -> Result<(Value, &str), RuntimeError> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn very_deep_nesting_is_an_error_not_a_stack_overflow() {
+        let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+        let err = json_parse_value(&deep).unwrap_err();
+        assert!(err.message.contains("nesting"), "{}", err.message);
+    }
+
+    #[test]
+    fn nesting_up_to_the_limit_parses() {
+        let ok = format!(
+            "{}{}",
+            "[".repeat(MAX_JSON_DEPTH),
+            "]".repeat(MAX_JSON_DEPTH)
+        );
+        assert!(json_parse_value(&ok).is_ok());
+        let too_deep = format!(
+            "{}{}",
+            "[".repeat(MAX_JSON_DEPTH + 1),
+            "]".repeat(MAX_JSON_DEPTH + 1)
+        );
+        assert!(json_parse_value(&too_deep).is_err());
     }
 }

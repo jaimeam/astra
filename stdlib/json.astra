@@ -42,10 +42,10 @@ public fn escape(s: Text) -> Text
 ## v1.1: Parses a full JSON string into an Astra value.
 ## Objects become Records, arrays become Lists, strings become Text,
 ## numbers become Int or Float, booleans become Bool, null becomes None.
-## Note: malformed input currently raises a runtime error (E4xxx).
+## Malformed input returns Err with a short message (same as json_try_parse).
 public fn parse(s: Text) -> Result[Json, Text]
 {
-  Ok(json_parse(s))
+  json_try_parse(s)
 }
 
 ## v1.1: Converts any Astra value into a JSON string.
