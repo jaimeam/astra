@@ -3515,6 +3515,25 @@ fn main() -> Text {
 }
 
 #[test]
+fn test_json_kind_builtin() {
+    let source = r#"
+module example
+fn main() -> Text {
+  let j = json_parse("{\"a\": [1, 2.5, \"x\", null, true]}")
+  let kinds = [json_kind(j), json_kind(j.a), json_kind(j.a[0]), json_kind(j.a[1])]
+  let more = [json_kind(j.a[2]), json_kind(j.a[3]), json_kind(j.a[4])]
+  kinds.concat(more).join(",")
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(
+        matches!(result, Value::Text(ref s) if s == "object,list,int,float,text,null,bool"),
+        "{:?}",
+        result
+    );
+}
+
+#[test]
 fn test_json_parse_still_fails_hard_on_malformed() {
     let source = r#"
 module example

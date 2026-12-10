@@ -1217,6 +1217,18 @@ fn parse_data() -> Result[Json, Text] {
 }
 
 #[test]
+fn test_json_kind_returns_text() {
+    let source = r#"
+module example
+
+fn kind(data: Json) -> Text {
+  json_kind(data)
+}
+"#;
+    assert!(check_module(source).is_ok());
+}
+
+#[test]
 fn test_json_stringify_returns_text() {
     let source = r#"
 module example

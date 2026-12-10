@@ -119,6 +119,28 @@ pub(super) fn json_stringify_value(value: &Value) -> String {
     }
 }
 
+/// The JSON kind of a value, matching how `json_stringify` writes it:
+/// `null`, `bool`, `int`, `float`, `text`, `list` or `object`.
+pub(super) fn json_kind_of(value: &Value) -> &'static str {
+    match value {
+        Value::Unit | Value::None => "null",
+        Value::Bool(_) => "bool",
+        Value::Int(_) => "int",
+        Value::Float(f) if f.is_finite() => "float",
+        Value::Float(_) => "null",
+        Value::Text(_) => "text",
+        Value::Some(inner) | Value::Ok(inner) => json_kind_of(inner),
+        Value::Err(_) | Value::Record(_) | Value::Map(_) => "object",
+        Value::List(_) | Value::Tuple(_) | Value::Set(_) => "list",
+        Value::Variant { data: Some(_), .. } => "object",
+        Value::Variant { data: None, .. } => "text",
+        Value::Closure { .. }
+        | Value::VariantConstructor { .. }
+        | Value::Future { .. }
+        | Value::Effect(_) => "null",
+    }
+}
+
 /// Quote and escape a text as a JSON string. Every control character below
 /// U+0020 is escaped (`\n`, `\r`, `\t` short forms, the rest as `\u00XX`),
 /// so the output is always valid JSON.
@@ -479,6 +501,38 @@ mod tests {
     fn stringify_keeps_non_ascii_text_raw() {
         let out = json_stringify_value(&Value::Text("María 🔎".to_string()));
         assert_eq!(out, "\"María 🔎\"");
+    }
+
+    #[test]
+    fn kind_of_each_parsed_json_value() {
+        let cases = [
+            ("null", "null"),
+            ("true", "bool"),
+            ("42", "int"),
+            ("-1.5e3", "float"),
+            ("\"hi\"", "text"),
+            ("[1]", "list"),
+            ("{\"a\":1}", "object"),
+            ("{}", "object"),
+            ("[]", "list"),
+        ];
+        for (input, kind) in cases {
+            assert_eq!(
+                json_kind_of(&json_parse_value(input).unwrap()),
+                kind,
+                "{}",
+                input
+            );
+        }
+    }
+
+    #[test]
+    fn kind_matches_stringify_for_non_json_values() {
+        let rec = Value::Record(std::collections::HashMap::new());
+        assert_eq!(json_kind_of(&rec), "object");
+        assert_eq!(json_kind_of(&Value::Some(Box::new(Value::Int(1)))), "int");
+        assert_eq!(json_kind_of(&Value::Unit), "null");
+        assert_eq!(json_kind_of(&Value::Float(f64::NAN)), "null");
     }
 
     #[test]

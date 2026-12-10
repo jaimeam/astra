@@ -25,7 +25,7 @@ pub use error::{check_arity, CallFrame, RuntimeError};
 pub use pattern::match_pattern;
 pub use value::*;
 
-use json::{json_parse_value, json_stringify_value};
+use json::{json_kind_of, json_parse_value, json_stringify_value};
 use regex::{regex_find_all, regex_is_match, regex_match, regex_replace, regex_split};
 
 /// Decode a percent-encoded URL component (e.g. `hello%20world` → `hello world`).
@@ -549,6 +549,11 @@ impl Interpreter {
                                     Err(RuntimeError::type_mismatch("Text", &format!("{:?}", val)))
                                 }
                             };
+                        }
+                        "json_kind" => {
+                            check_arity(args, 1)?;
+                            let val = self.eval_expr(&args[0])?;
+                            return Ok(Value::Text(json_kind_of(&val).to_string()));
                         }
                         "json_stringify" => {
                             check_arity(args, 1)?;

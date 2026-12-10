@@ -94,3 +94,15 @@ test "json_stringify escapes control characters as unicode escapes" {
   let ctrl = json_parse("\"a\\u0001b\"")
   assert_eq(json_stringify(ctrl), "\"a\\u0001b\"")
 }
+
+test "json_kind names the kind of each JSON value" {
+  let j = json_parse("{\"n\": null, \"b\": true, \"i\": 1, \"f\": 1.5, \"t\": \"x\", \"l\": [], \"o\": {}}")
+  assert_eq(json_kind(j), "object")
+  assert_eq(json_kind(j.n), "null")
+  assert_eq(json_kind(j.b), "bool")
+  assert_eq(json_kind(j.i), "int")
+  assert_eq(json_kind(j.f), "float")
+  assert_eq(json_kind(j.t), "text")
+  assert_eq(json_kind(j.l), "list")
+  assert_eq(json_kind(j.o), "object")
+}

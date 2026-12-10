@@ -41,6 +41,7 @@ pub(crate) const BUILTIN_FUNCTIONS: &[&str] = &[
     "get_env",
     "json_parse",
     "json_try_parse",
+    "json_kind",
     "json_stringify",
     "regex_match",
     "regex_find_all",
@@ -159,6 +160,7 @@ impl TypeChecker {
             "get_env" => Sig::new(vec![Type::Text], opt(Type::Text)).with_effect("Env"),
             "json_parse" => Sig::new(vec![Type::Text], Type::Json),
             "json_try_parse" => Sig::new(vec![Type::Text], res(Type::Json, Type::Text)),
+            "json_kind" => Sig::new(vec![Type::Json], Type::Text),
             "json_stringify" => {
                 let a = self.fresh();
                 Sig::new(vec![a], Type::Text)
