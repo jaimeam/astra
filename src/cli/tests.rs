@@ -86,7 +86,9 @@ fn test_extract_method_int_arg_wrong_receiver() {
 
 #[test]
 fn test_build_test_capabilities_default() {
-    let caps = build_test_capabilities(&None);
+    let caps = build_test_capabilities(&None, Path::new("t.astra"))
+        .unwrap()
+        .capabilities;
     assert!(caps.console.is_some());
     assert!(caps.rand.is_none());
     assert!(caps.clock.is_none());
@@ -258,7 +260,11 @@ fn test_nested_module_test_block_can_call_imports() {
     let Some(Item::Test(test)) = module.items.last() else {
         panic!("expected a test block");
     };
-    let mut interpreter = Interpreter::with_capabilities(build_test_capabilities(&test.using));
+    let mut interpreter = Interpreter::with_capabilities(
+        build_test_capabilities(&test.using, &path)
+            .unwrap()
+            .capabilities,
+    );
     configure_search_paths(&mut interpreter, path.parent());
     interpreter.load_module(&module).unwrap();
     interpreter.eval_block(&test.body).unwrap();

@@ -11,12 +11,27 @@ use super::capabilities::{DbCapability, DbCell, DbRow};
 #[derive(Default)]
 pub struct SqliteDb {
     conn: RefCell<Option<Connection>>,
+    /// Set by [`SqliteDb::memory`]: the connection is a private in-memory
+    /// database and `open` keeps it instead of touching the filesystem.
+    in_memory: bool,
 }
 
 impl SqliteDb {
     /// A capability with no open database (`Db.open` must be called first).
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A capability backed by a fresh, private in-memory database, for tests
+    /// (`using effects(Db = Db.memory())`). `Db.open(path)` succeeds without
+    /// creating a file and keeps the same in-memory database.
+    pub fn memory() -> Result<Self, String> {
+        let conn = Connection::open_in_memory()
+            .map_err(|e| format!("cannot open an in-memory database: {}", e))?;
+        Ok(Self {
+            conn: RefCell::new(Some(conn)),
+            in_memory: true,
+        })
     }
 
     fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> Result<T, String> {
@@ -56,6 +71,9 @@ fn params_of(params: &[DbCell]) -> Vec<SqlValue> {
 
 impl DbCapability for SqliteDb {
     fn open(&self, path: &str) -> Result<(), String> {
+        if self.in_memory {
+            return Ok(());
+        }
         let conn = Connection::open(path)
             .map_err(|e| format!("cannot open database `{}`: {}", path, e))?;
         *self.conn.borrow_mut() = Some(conn);

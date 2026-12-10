@@ -855,30 +855,27 @@ fn run_test(
 
                 total_tests += 1;
 
-                // Build capabilities from using clause
-                let capabilities = build_test_capabilities(&test.using);
-
-                let mut interpreter = Interpreter::with_capabilities(capabilities);
-                configure_search_paths(&mut interpreter, path.parent());
-                // Load the module functions first
-                if let Err(e) = interpreter.load_module(&module) {
-                    if json {
-                        json_results.push(format!(
-                            "{{\"name\":{},\"file\":{},\"status\":\"fail\",\"error\":{}}}",
-                            json_escape(&test.name),
-                            json_escape(&path.display().to_string()),
-                            json_escape(&e.to_string())
-                        ));
-                    } else {
-                        eprintln!("  FAIL: {} - {}", test.name, e);
+                // Build capabilities from using clause, run the body, then
+                // let the mocks veto a passing run (e.g. unmatched requests).
+                let outcome: Result<(), String> = match build_test_capabilities(&test.using, &path)
+                {
+                    Err(e) => Err(format!("invalid mock in `using effects`: {}", e)),
+                    Ok(test_caps) => {
+                        let after = test_caps.net_unmatched.clone();
+                        let mut interpreter =
+                            Interpreter::with_capabilities(test_caps.capabilities);
+                        configure_search_paths(&mut interpreter, path.parent());
+                        interpreter
+                            .load_module(&module)
+                            .and_then(|_| interpreter.eval_block(&test.body))
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                            .and_then(|_| unmatched_requests_error(&after))
                     }
-                    failed += 1;
-                    continue;
-                }
+                };
 
-                // Run the test block
-                match interpreter.eval_block(&test.body) {
-                    Ok(_) => {
+                match outcome {
+                    Ok(()) => {
                         if json {
                             json_results.push(format!(
                                 "{{\"name\":{},\"file\":{},\"status\":\"pass\"}}",
@@ -896,7 +893,7 @@ fn run_test(
                                 "{{\"name\":{},\"file\":{},\"status\":\"fail\",\"error\":{}}}",
                                 json_escape(&test.name),
                                 json_escape(&path.display().to_string()),
-                                json_escape(&e.to_string())
+                                json_escape(&e)
                             ));
                         } else {
                             eprintln!("  FAIL: {} - {}", test.name, e);
@@ -922,7 +919,19 @@ fn run_test(
 
                 for i in 0..num_iterations {
                     let iter_seed = seed.wrapping_add(i);
-                    let mut capabilities = build_test_capabilities(&prop.using);
+                    let test_caps = match build_test_capabilities(&prop.using, &path) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            fail_msg = format!("invalid mock in `using effects`: {}", e);
+                            if !json {
+                                eprintln!("  FAIL: {} - {}", prop.name, fail_msg);
+                            }
+                            all_passed = false;
+                            break;
+                        }
+                    };
+                    let after = test_caps.net_unmatched.clone();
+                    let mut capabilities = test_caps.capabilities;
                     capabilities.rand = Some(Box::new(SeededRand::new(iter_seed)));
 
                     let mut interpreter = Interpreter::with_capabilities(capabilities);
@@ -936,7 +945,12 @@ fn run_test(
                         break;
                     }
 
-                    if let Err(e) = interpreter.eval_block(&prop.body) {
+                    let result = interpreter
+                        .eval_block(&prop.body)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                        .and_then(|_| unmatched_requests_error(&after));
+                    if let Err(e) = result {
                         fail_msg = format!("iteration {}, seed {}: {}", i, iter_seed, e);
                         if !json {
                             eprintln!(
@@ -1136,19 +1150,92 @@ impl crate::interpreter::NetCapability for MockNet {
     }
 }
 
+/// Capabilities for one test, plus what the runner must check afterwards.
+struct TestCapabilities {
+    capabilities: Capabilities,
+    /// Requests a `Net.replay` mock could not answer; non-empty fails the test.
+    net_unmatched: Option<crate::testing::mocks::UnmatchedLog>,
+}
+
+/// The failure for a test whose body made requests no `Net.replay` fixture
+/// answered (even if the program handled the `Err` it got).
+fn unmatched_requests_error(
+    log: &Option<crate::testing::mocks::UnmatchedLog>,
+) -> Result<(), String> {
+    let Some(log) = log else { return Ok(()) };
+    let unmatched = log.borrow();
+    if unmatched.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Net.replay: no fixture for {} request(s): {}",
+        unmatched.len(),
+        unmatched.join(", ")
+    ))
+}
+
+/// The directory test mocks resolve relative paths against: the project root
+/// (nearest `astra.toml` above the test file), else the current directory.
+fn test_base_dir(test_file: &std::path::Path) -> PathBuf {
+    let start = std::fs::canonicalize(test_file).unwrap_or_else(|_| test_file.to_path_buf());
+    let mut dir = start.parent();
+    while let Some(d) = dir {
+        if d.join("astra.toml").exists() {
+            return d.to_path_buf();
+        }
+        dir = d.parent();
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// Whether `expr` is the call `Receiver.method(...)`; returns its arguments.
+fn mock_call_args<'a>(
+    expr: &'a crate::parser::ast::Expr,
+    receiver_name: &str,
+    method_name: &str,
+) -> Option<&'a [crate::parser::ast::Expr]> {
+    use crate::parser::ast::Expr;
+    if let Expr::MethodCall {
+        receiver,
+        method,
+        args,
+        ..
+    } = expr
+    {
+        if let Expr::Ident { name, .. } = receiver.as_ref() {
+            if name == receiver_name && method == method_name {
+                return Some(args);
+            }
+        }
+    }
+    None
+}
+
 /// Build capabilities for a test based on its `using effects(...)` clause.
 ///
 /// Supports:
 /// - `Rand = Rand.seeded(<seed>)` or `Rand = seeded_rand(<seed>)` -> SeededRand
 /// - `Clock = Clock.fixed(<time>)` -> FixedClock
-/// - `Fs = mock_fs` or `Fs = ...` -> MockFs
-/// - `Net = mock_net` or `Net = ...` -> MockNet
+/// - `Db = Db.memory()` -> private in-memory SQLite database
+/// - `Net = Net.replay("<fixtures.json>")` or `Net.replay([{ method, url, ... }])`
+///   -> answers from fixtures; unknown requests fail the test
+/// - `Fs = Fs.read_only("<dir>")` -> reads real files under `<dir>`, no writes
+/// - `Fs = ...` (anything else) -> MockFs; `Net = ...` (anything else) -> MockNet
 /// - `Console = ...` -> MockConsole (always provided)
-fn build_test_capabilities(using: &Option<crate::parser::ast::UsingClause>) -> Capabilities {
+///
+/// Paths are relative to the project root of `test_file`. A malformed mock
+/// (missing fixture file, bad JSON, `Db = <other>`) is an error for the test.
+fn build_test_capabilities(
+    using: &Option<crate::parser::ast::UsingClause>,
+    test_file: &std::path::Path,
+) -> Result<TestCapabilities, String> {
+    use crate::testing::mocks::{net_fixtures_from_expr, ReadOnlyFs, ReplayNet};
+
     let mut capabilities = Capabilities {
         console: Some(Box::new(MockConsole::new())),
         ..Default::default()
     };
+    let mut net_unmatched = None;
 
     if let Some(clause) = using {
         for binding in &clause.bindings {
@@ -1170,13 +1257,39 @@ fn build_test_capabilities(using: &Option<crate::parser::ast::UsingClause>) -> C
                         capabilities.clock = Some(Box::new(FixedClock::new(time)));
                     }
                 }
+                "Db" => {
+                    if mock_call_args(&binding.value, "Db", "memory").is_none() {
+                        return Err("unsupported Db mock: use `Db = Db.memory()`".to_string());
+                    }
+                    capabilities.db = Some(Box::new(crate::interpreter::SqliteDb::memory()?));
+                }
                 "Fs" => {
-                    // Provide mock filesystem
-                    capabilities.fs = Some(Box::new(MockFs));
+                    if let Some(args) = mock_call_args(&binding.value, "Fs", "read_only") {
+                        let dir = match args.first() {
+                            Some(crate::parser::ast::Expr::TextLit { value, .. }) => value,
+                            _ => {
+                                return Err(
+                                    "Fs.read_only expects a directory path as a text literal"
+                                        .to_string(),
+                                )
+                            }
+                        };
+                        let fs = ReadOnlyFs::new(&test_base_dir(test_file), dir)?;
+                        capabilities.fs = Some(Box::new(fs));
+                    } else {
+                        capabilities.fs = Some(Box::new(MockFs));
+                    }
                 }
                 "Net" => {
-                    // Provide mock network
-                    capabilities.net = Some(Box::new(MockNet));
+                    if let Some(args) = mock_call_args(&binding.value, "Net", "replay") {
+                        let fixtures =
+                            net_fixtures_from_expr(args.first(), &test_base_dir(test_file))?;
+                        let net = ReplayNet::new(fixtures);
+                        net_unmatched = Some(net.unmatched());
+                        capabilities.net = Some(Box::new(net));
+                    } else {
+                        capabilities.net = Some(Box::new(MockNet));
+                    }
                 }
                 "Console" => {
                     // Console is always provided (already set above)
@@ -1188,7 +1301,10 @@ fn build_test_capabilities(using: &Option<crate::parser::ast::UsingClause>) -> C
         }
     }
 
-    capabilities
+    Ok(TestCapabilities {
+        capabilities,
+        net_unmatched,
+    })
 }
 
 /// Extract an integer argument from a method call expression like `Foo.bar(42)`.

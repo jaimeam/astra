@@ -2,6 +2,8 @@
 //!
 //! Provides deterministic test execution with JSON output.
 
+pub mod mocks;
+
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
