@@ -183,6 +183,16 @@ impl Interpreter {
                     Err(RuntimeError::arity_mismatch(2, args.len()))
                 }
             }
+            "request" => {
+                if args.len() != 1 {
+                    return Err(RuntimeError::arity_mismatch(1, args.len()));
+                }
+                let req = http_request_from_value(&args[0])?;
+                match net.request(&req) {
+                    Ok(resp) => Ok(Value::Ok(Box::new(http_response_to_value(resp)))),
+                    Err(e) => Ok(Value::Err(Box::new(Value::Text(e)))),
+                }
+            }
             "serve" => {
                 if args.len() != 2 {
                     return Err(RuntimeError::arity_mismatch(2, args.len()));
@@ -218,7 +228,7 @@ impl Interpreter {
                                 (Value::Text(key), Value::Text(val))
                             })
                             .collect();
-                        (path.to_string(), Value::Map(pairs))
+                        (path.to_string(), Value::Map(sorted_map(pairs)))
                     } else {
                         (full_url.clone(), Value::Map(Vec::new()))
                     };
@@ -245,7 +255,7 @@ impl Interpreter {
                         m.insert("path".to_string(), Value::Text(path_str));
                         m.insert("body".to_string(), Value::Text(body_buf));
                         m.insert("query".to_string(), query_map);
-                        m.insert("headers".to_string(), Value::Map(headers_map));
+                        m.insert("headers".to_string(), Value::Map(sorted_map(headers_map)));
                         m
                     });
 
@@ -1272,5 +1282,115 @@ impl Interpreter {
         }
 
         None
+    }
+}
+
+/// Convert the record passed to `Net.request` into an `HttpRequest`.
+fn http_request_from_value(value: &Value) -> Result<super::HttpRequest, RuntimeError> {
+    let fields = match value {
+        Value::Record(fields) => fields,
+        _ => return Err(RuntimeError::type_mismatch("request record", "other")),
+    };
+    let text = |name: &str| -> Result<String, RuntimeError> {
+        match fields.get(name) {
+            Some(Value::Text(t)) => Ok(t.clone()),
+            _ => Err(RuntimeError::type_mismatch(
+                &format!("Text field `{}`", name),
+                "other",
+            )),
+        }
+    };
+    let headers = match fields.get("headers") {
+        Some(Value::Map(entries)) => {
+            let mut out = Vec::with_capacity(entries.len());
+            for (k, v) in entries {
+                match (k, v) {
+                    (Value::Text(k), Value::Text(v)) => out.push((k.clone(), v.clone())),
+                    _ => {
+                        return Err(RuntimeError::type_mismatch(
+                            "Map[Text, Text] field `headers`",
+                            "other",
+                        ))
+                    }
+                }
+            }
+            out
+        }
+        _ => {
+            return Err(RuntimeError::type_mismatch(
+                "Map[Text, Text] field `headers`",
+                "other",
+            ))
+        }
+    };
+    let timeout_ms = match fields.get("timeout_ms") {
+        Some(Value::Int(n)) => *n,
+        _ => {
+            return Err(RuntimeError::type_mismatch(
+                "Int field `timeout_ms`",
+                "other",
+            ))
+        }
+    };
+    Ok(super::HttpRequest {
+        method: text("method")?,
+        url: text("url")?,
+        headers,
+        body: text("body")?,
+        timeout_ms,
+    })
+}
+
+/// Convert an `HttpResponse` into the record `Net.request` returns.
+fn http_response_to_value(resp: super::HttpResponse) -> Value {
+    let headers = sorted_text_map(resp.headers);
+    let mut m = std::collections::HashMap::new();
+    m.insert("status".to_string(), Value::Int(resp.status));
+    m.insert("headers".to_string(), Value::Map(headers));
+    m.insert("body".to_string(), Value::Text(resp.body));
+    Value::Record(m)
+}
+
+/// Build a map value from pairs. Map values are sorted vectors (lookups use
+/// binary search), so pairs must go through `map_set`; a later duplicate key
+/// replaces an earlier one.
+fn sorted_map(pairs: Vec<(Value, Value)>) -> Vec<(Value, Value)> {
+    let mut entries: Vec<(Value, Value)> = Vec::with_capacity(pairs.len());
+    for (k, v) in pairs {
+        match super::value::map_search(&entries, &k) {
+            Ok(i) => entries[i].1 = v,
+            Err(i) => entries.insert(i, (k, v)),
+        }
+    }
+    entries
+}
+
+fn sorted_text_map(pairs: Vec<(String, String)>) -> Vec<(Value, Value)> {
+    sorted_map(
+        pairs
+            .into_iter()
+            .map(|(k, v)| (Value::Text(k), Value::Text(v)))
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod sorted_map_tests {
+    use super::*;
+
+    #[test]
+    fn unsorted_pairs_become_a_sorted_map_with_last_duplicate_winning() {
+        let t = |s: &str| Value::Text(s.to_string());
+        let entries = sorted_map(vec![
+            (t("user"), t("1")),
+            (t("page"), t("2")),
+            (t("user"), t("3")),
+        ]);
+        assert!(super::super::value::map_get(&entries, &t("page")).is_some());
+        assert!(matches!(
+            super::super::value::map_get(&entries, &t("user")),
+            Some(Value::Text(v)) if v == "3"
+        ));
+        assert_eq!(entries.len(), 2);
     }
 }

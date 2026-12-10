@@ -1123,6 +1123,17 @@ impl crate::interpreter::NetCapability for MockNet {
             "mocked response".to_string(),
         ))
     }
+
+    fn request(
+        &self,
+        _req: &crate::interpreter::HttpRequest,
+    ) -> Result<crate::interpreter::HttpResponse, String> {
+        Ok(crate::interpreter::HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: "mocked response".to_string(),
+        })
+    }
 }
 
 /// Build capabilities for a test based on its `using effects(...)` clause.
@@ -1416,6 +1427,13 @@ impl NetCapability for RealNet {
             }
             Err(e) => Err(format!("HTTP POST failed: {}", e)),
         }
+    }
+
+    fn request(
+        &self,
+        req: &crate::interpreter::HttpRequest,
+    ) -> Result<crate::interpreter::HttpResponse, String> {
+        crate::interpreter::perform_http_request(req)
     }
 }
 

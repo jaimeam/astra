@@ -3937,3 +3937,183 @@ fn main() -> Bool {
 "#;
     assert!(matches!(parse_and_eval(source).unwrap(), Value::Bool(true)));
 }
+
+// --- Net.request ------------------------------------------------------------
+
+/// Net capability that performs real HTTP requests (for local-server tests).
+struct LocalHttpNet;
+impl NetCapability for LocalHttpNet {
+    fn get(&self, _url: &str) -> Result<Value, String> {
+        Err("unused".to_string())
+    }
+    fn post(&self, _url: &str, _body: &str) -> Result<Value, String> {
+        Err("unused".to_string())
+    }
+    fn request(&self, req: &HttpRequest) -> Result<HttpResponse, String> {
+        perform_http_request(req)
+    }
+}
+
+fn eval_with_net(source: &str, net: Box<dyn NetCapability>) -> Result<Value, RuntimeError> {
+    let source_file = SourceFile::new(PathBuf::from("test.astra"), source.to_string());
+    let lexer = Lexer::new(&source_file);
+    let mut parser = Parser::new(lexer, source_file.clone());
+    let module = parser.parse_module().expect("parse failed");
+    let capabilities = Capabilities {
+        console: Some(Box::new(MockConsole::new())),
+        net: Some(net),
+        ..Default::default()
+    };
+    let mut interpreter = Interpreter::with_capabilities(capabilities);
+    interpreter.eval_module(&module)
+}
+
+/// Start a local server that answers `count` requests: status 418, a
+/// `X-Reply` header, and a body echoing the method, `X-Test` header and body.
+fn spawn_echo_server(count: usize) -> (u16, std::thread::JoinHandle<()>) {
+    let server = tiny_http::Server::http("127.0.0.1:0").expect("bind");
+    let port = server.server_addr().to_ip().expect("ip addr").port();
+    let handle = std::thread::spawn(move || {
+        for _ in 0..count {
+            let mut request = match server.recv() {
+                Ok(r) => r,
+                Err(_) => return,
+            };
+            let test_header = request
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("X-Test"))
+                .map(|h| h.value.as_str().to_string())
+                .unwrap_or_default();
+            let mut body = String::new();
+            let _ = request.as_reader().read_to_string(&mut body);
+            let reply = format!("{} {} {}", request.method(), test_header, body);
+            let response = tiny_http::Response::from_string(reply)
+                .with_status_code(tiny_http::StatusCode(418))
+                .with_header(tiny_http::Header::from_bytes("X-Reply", "yes").unwrap());
+            let _ = request.respond(response);
+        }
+    });
+    (port, handle)
+}
+
+#[test]
+fn test_net_request_sends_headers_and_returns_status() {
+    let (port, handle) = spawn_echo_server(1);
+    let source = format!(
+        "module example\n\
+         fn main() -> Text effects(Net) {{\n\
+         \x20 let req = {{method = \"post\", url = \"http://127.0.0.1:{port}/x\", headers = Map.new().set(\"X-Test\", \"hello\"), body = \"payload\", timeout_ms = 5000}}\n\
+         \x20 match Net.request(req) {{\n\
+         \x20   Ok(resp) => to_text(resp.status) + \"|\" + resp.body + \"|\" + resp.headers.get(\"x-reply\").unwrap_or(\"none\") + \"|\" + resp.headers.get(\"content-type\").unwrap_or(\"none\")\n\
+         \x20   Err(e) => \"error: \" + e\n\
+         \x20 }}\n\
+         }}\n"
+    );
+    let value = eval_with_net(&source, Box::new(LocalHttpNet)).expect("eval");
+    handle.join().unwrap();
+    assert!(
+        matches!(value, Value::Text(ref t) if t == "418|POST hello payload|yes|text/plain; charset=UTF-8"),
+        "got {:?}",
+        value
+    );
+}
+
+#[test]
+fn test_net_request_get_without_body() {
+    let (port, handle) = spawn_echo_server(1);
+    let source = format!(
+        "module example\n\
+         fn main() -> Text effects(Net) {{\n\
+         \x20 match Net.request({{method = \"GET\", url = \"http://127.0.0.1:{port}/\", headers = Map.new(), body = \"\", timeout_ms = 0}}) {{\n\
+         \x20   Ok(resp) => resp.body\n\
+         \x20   Err(e) => \"error: \" + e\n\
+         \x20 }}\n\
+         }}\n"
+    );
+    let value = eval_with_net(&source, Box::new(LocalHttpNet)).expect("eval");
+    handle.join().unwrap();
+    assert!(
+        matches!(value, Value::Text(ref t) if t == "GET  "),
+        "got {:?}",
+        value
+    );
+}
+
+#[test]
+fn test_net_request_transport_error_hides_url() {
+    // Port 1 on localhost refuses connections; the URL carries a fake secret.
+    let req = HttpRequest {
+        method: "GET".to_string(),
+        url: "http://127.0.0.1:1/botSECRET123/getMe".to_string(),
+        headers: vec![],
+        body: String::new(),
+        timeout_ms: 2000,
+    };
+    let err = perform_http_request(&req).expect_err("connection should fail");
+    assert!(!err.contains("SECRET123"), "error leaks the URL: {}", err);
+    assert!(
+        err.starts_with("HTTP GET failed"),
+        "unexpected error: {}",
+        err
+    );
+}
+
+#[test]
+fn test_net_request_timeout() {
+    // A server that accepts the connection but never answers.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        let conn = listener.accept();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        drop(conn);
+    });
+    let req = HttpRequest {
+        method: "GET".to_string(),
+        url: format!("http://127.0.0.1:{}/", port),
+        headers: vec![],
+        body: String::new(),
+        timeout_ms: 200,
+    };
+    let start = std::time::Instant::now();
+    let err = perform_http_request(&req).expect_err("should time out");
+    assert!(start.elapsed() < std::time::Duration::from_millis(1200));
+    assert!(
+        err.starts_with("HTTP GET failed"),
+        "unexpected error: {}",
+        err
+    );
+    handle.join().unwrap();
+}
+
+#[test]
+fn test_net_request_rejects_invalid_method() {
+    let req = HttpRequest {
+        method: "GE T".to_string(),
+        url: "http://127.0.0.1:1/".to_string(),
+        headers: vec![],
+        body: String::new(),
+        timeout_ms: 0,
+    };
+    assert!(perform_http_request(&req).is_err());
+}
+
+#[test]
+fn test_net_request_default_capability_refuses() {
+    struct OldNet;
+    impl NetCapability for OldNet {
+        fn get(&self, _url: &str) -> Result<Value, String> {
+            Ok(Value::Text(String::new()))
+        }
+        fn post(&self, _url: &str, _body: &str) -> Result<Value, String> {
+            Ok(Value::Text(String::new()))
+        }
+    }
+    let source = "module example\n\
+         fn main() -> Bool effects(Net) {\n\
+         \x20 Net.request({method = \"GET\", url = \"http://x/\", headers = Map.new(), body = \"\", timeout_ms = 0}).is_err()\n\
+         }\n";
+    let value = eval_with_net(source, Box::new(OldNet)).expect("eval");
+    assert!(matches!(value, Value::Bool(true)), "got {:?}", value);
+}

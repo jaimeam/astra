@@ -96,6 +96,26 @@ pub(crate) fn regex_match_record(with_groups: bool) -> Type {
     Type::Record(fields)
 }
 
+/// Argument record of `Net.request`.
+pub(crate) fn http_request_record() -> Type {
+    Type::Record(vec![
+        ("method".to_string(), Type::Text),
+        ("url".to_string(), Type::Text),
+        ("headers".to_string(), Type::map(Type::Text, Type::Text)),
+        ("body".to_string(), Type::Text),
+        ("timeout_ms".to_string(), Type::Int),
+    ])
+}
+
+/// Success record of `Net.request`.
+pub(crate) fn http_response_record() -> Type {
+    Type::Record(vec![
+        ("status".to_string(), Type::Int),
+        ("headers".to_string(), Type::map(Type::Text, Type::Text)),
+        ("body".to_string(), Type::Text),
+    ])
+}
+
 impl TypeChecker {
     /// Signature of a built-in function whose type does not depend on its
     /// argument types. Overloaded built-ins (`to_int`, `abs`, ...) are
@@ -163,6 +183,10 @@ impl TypeChecker {
             ("Fs", "exists") => Sig::new(vec![Type::Text], Type::Bool),
             ("Net", "get") => Sig::new(vec![Type::Text], res(Type::Text, Type::Text)),
             ("Net", "post") => Sig::new(vec![Type::Text, Type::Text], res(Type::Text, Type::Text)),
+            ("Net", "request") => Sig::new(
+                vec![http_request_record()],
+                res(http_response_record(), Type::Text),
+            ),
             ("Net", "serve") => {
                 let req = self.fresh();
                 let resp = self.fresh();
@@ -196,7 +220,7 @@ impl TypeChecker {
         match effect {
             "Console" => &["print", "println", "read_line"],
             "Fs" => &["read", "write", "exists"],
-            "Net" => &["get", "post", "serve"],
+            "Net" => &["get", "post", "request", "serve"],
             "Clock" => &["now", "sleep", "today"],
             "Rand" => &["int", "bool", "float"],
             "Env" => &["get", "args"],

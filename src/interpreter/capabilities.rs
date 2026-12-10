@@ -2,10 +2,86 @@
 
 use super::value::Value;
 
+/// An HTTP request for `Net.request`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HttpRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+    /// Whole-request timeout in milliseconds; `0` or less means no timeout.
+    pub timeout_ms: i64,
+}
+
+/// An HTTP response for `Net.request`. Any status code (including 4xx and
+/// 5xx) is a response; only transport failures are errors.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HttpResponse {
+    pub status: i64,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
 /// Capability interface for Net effect
 pub trait NetCapability {
     fn get(&self, url: &str) -> Result<Value, String>;
     fn post(&self, url: &str, body: &str) -> Result<Value, String>;
+    /// General HTTP call. The default refuses, so capabilities written before
+    /// `Net.request` existed keep compiling.
+    fn request(&self, _req: &HttpRequest) -> Result<HttpResponse, String> {
+        Err("Net.request is not supported by this Net capability".to_string())
+    }
+}
+
+/// Perform an HTTP request over the network with `ureq`.
+///
+/// Non-2xx statuses are returned as `Ok`. Transport errors never contain the
+/// request URL (URLs often carry secrets such as API tokens), only the
+/// error kind and a short message.
+pub fn perform_http_request(req: &HttpRequest) -> Result<HttpResponse, String> {
+    let method = req.method.trim().to_ascii_uppercase();
+    if method.is_empty() || !method.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Err(format!("invalid HTTP method '{}'", req.method));
+    }
+    let agent = ureq::AgentBuilder::new().build();
+    let mut request = agent.request(&method, &req.url);
+    if req.timeout_ms > 0 {
+        request = request.timeout(std::time::Duration::from_millis(req.timeout_ms as u64));
+    }
+    for (name, value) in &req.headers {
+        request = request.set(name, value);
+    }
+    let result = if method == "GET" || method == "HEAD" || req.body.is_empty() {
+        request.call()
+    } else {
+        request.send_string(&req.body)
+    };
+    let response = match result {
+        Ok(response) => response,
+        Err(ureq::Error::Status(_, response)) => response,
+        Err(ureq::Error::Transport(t)) => {
+            let detail = t.message().map(|m| format!(": {}", m)).unwrap_or_default();
+            return Err(format!("HTTP {} failed ({}){}", method, t.kind(), detail));
+        }
+    };
+    let status = response.status() as i64;
+    let mut headers: Vec<(String, String)> = Vec::new();
+    for name in response.headers_names() {
+        let lower = name.to_ascii_lowercase();
+        if headers.iter().any(|(n, _)| *n == lower) {
+            continue;
+        }
+        let value = response.all(&name).join(", ");
+        headers.push((lower, value));
+    }
+    let body = response
+        .into_string()
+        .map_err(|e| format!("HTTP {} failed reading the response body: {}", method, e))?;
+    Ok(HttpResponse {
+        status,
+        headers,
+        body,
+    })
 }
 
 /// Capability interface for Fs effect

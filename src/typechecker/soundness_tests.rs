@@ -384,3 +384,40 @@ fn try_else_return_is_checked_against_return_type() {
         "E1001",
     );
 }
+
+// --- Net.request ------------------------------------------------------------
+
+#[test]
+fn net_request_well_typed_is_accepted() {
+    assert_ok(
+        "module t\n\
+         fn f(url: Text) -> Result[Int, Text] effects(Net) {\n\
+         \x20 let resp = Net.request({method = \"GET\", url = url, headers = Map.new().set(\"A\", \"b\"), body = \"\", timeout_ms = 1000})?\n\
+         \x20 let ct: Option[Text] = resp.headers.get(\"content-type\")\n\
+         \x20 Ok(resp.status + len(resp.body))\n\
+         }\n",
+    );
+}
+
+#[test]
+fn net_request_missing_field_is_rejected() {
+    let errs = errors(
+        "module t\n\
+         fn f(url: Text) -> Result[Int, Text] effects(Net) {\n\
+         \x20 let resp = Net.request({method = \"GET\", url = url, headers = Map.new(), body = \"\"})?\n\
+         \x20 Ok(resp.status)\n\
+         }\n",
+    );
+    assert!(!errs.is_empty(), "missing timeout_ms should be an error");
+}
+
+#[test]
+fn net_request_without_net_effect_is_rejected() {
+    assert_err(
+        "module t\n\
+         fn f(url: Text) -> Bool {\n\
+         \x20 Net.request({method = \"GET\", url = url, headers = Map.new(), body = \"\", timeout_ms = 0}).is_ok()\n\
+         }\n",
+        "E2001",
+    );
+}
