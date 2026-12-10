@@ -79,3 +79,13 @@ test "json_try_parse returns Err for malformed JSON" {
     Err(e) => assert(e.len() > 0)
   }
 }
+
+test "surrogate pair escapes decode to the emoji" {
+  let val = json_parse("\"a\\uD83D\\uDD0Eb\"")
+  assert_eq(val, "a🔎b")
+}
+
+test "lone surrogate escape becomes the replacement character" {
+  let val = json_parse("\"a\\uD83Db\"")
+  assert_eq(val, "a�b")
+}

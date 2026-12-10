@@ -180,16 +180,34 @@ fn json_parse_string(input: &str) -> Result<(Value, &str), RuntimeError> {
                         'b' => result.push('\u{0008}'),
                         'f' => result.push('\u{000C}'),
                         'u' => {
-                            let mut hex = String::new();
-                            for _ in 0..4 {
-                                if let Some((_, h)) = chars.next() {
-                                    hex.push(h);
+                            let code = read_hex4(&mut chars)?;
+                            if (0xD800..0xDC00).contains(&code) {
+                                // High surrogate: combine with a following
+                                // `\uDC00`-`\uDFFF` escape, else it is lone.
+                                let mut ahead = chars.clone();
+                                let low = match (ahead.next(), ahead.next()) {
+                                    (Some((_, '\\')), Some((_, 'u'))) => read_hex4(&mut ahead)
+                                        .ok()
+                                        .filter(|lo| (0xDC00..0xE000).contains(lo)),
+                                    _ => None,
+                                };
+                                match low {
+                                    Some(lo) => {
+                                        let combined =
+                                            0x10000 + ((code - 0xD800) << 10) + (lo - 0xDC00);
+                                        result.push(
+                                            char::from_u32(combined)
+                                                .unwrap_or(char::REPLACEMENT_CHARACTER),
+                                        );
+                                        chars = ahead;
+                                    }
+                                    None => result.push(char::REPLACEMENT_CHARACTER),
                                 }
-                            }
-                            if let Ok(code) = u32::from_str_radix(&hex, 16) {
-                                if let Some(c) = char::from_u32(code) {
-                                    result.push(c);
-                                }
+                            } else {
+                                // Lone low surrogates are not valid chars.
+                                result.push(
+                                    char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER),
+                                );
                             }
                         }
                         _ => {
@@ -203,6 +221,19 @@ fn json_parse_string(input: &str) -> Result<(Value, &str), RuntimeError> {
         }
     }
     Err(RuntimeError::new("E4016", "Unterminated JSON string"))
+}
+
+/// Read exactly four hex digits after `\u`.
+fn read_hex4(chars: &mut std::str::CharIndices<'_>) -> Result<u32, RuntimeError> {
+    let mut code = 0u32;
+    for _ in 0..4 {
+        let digit = chars
+            .next()
+            .and_then(|(_, h)| h.to_digit(16))
+            .ok_or_else(|| RuntimeError::new("E4016", "Invalid \\u escape in JSON string"))?;
+        code = code * 16 + digit;
+    }
+    Ok(code)
 }
 
 fn json_parse_object(input: &str, depth: usize) -> Result<(Value, &str), RuntimeError> {
@@ -374,6 +405,45 @@ fn json_parse_number(input: &str) -> Result<(Value, &str), RuntimeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_text(input: &str) -> String {
+        match json_parse_value(input).unwrap() {
+            Value::Text(s) => s,
+            other => panic!("expected text, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn surrogate_pair_escape_decodes_to_one_char() {
+        assert_eq!(parse_text(r#""🔎""#), "\u{1F50E}");
+        assert_eq!(parse_text(r#""a😀b""#), "a\u{1F600}b");
+    }
+
+    #[test]
+    fn bmp_escapes_still_decode() {
+        assert_eq!(parse_text(r#""María""#), "María");
+        assert_eq!(parse_text(r#""A""#), "A");
+    }
+
+    #[test]
+    fn lone_surrogates_become_replacement_char() {
+        assert_eq!(parse_text(r#""a\uD83Db""#), "a\u{FFFD}b");
+        assert_eq!(parse_text(r#""a\uDD0Eb""#), "a\u{FFFD}b");
+        assert_eq!(parse_text(r#""\uD83D""#), "\u{FFFD}");
+        // High surrogate followed by a non-surrogate escape: both kept.
+        assert_eq!(parse_text(r#""\uD83DA""#), "\u{FFFD}A");
+        // Two high surrogates in a row.
+        assert_eq!(parse_text(r#""\uD83D🔎""#), "\u{FFFD}\u{1F50E}");
+        // High surrogate followed by another escape.
+        assert_eq!(parse_text(r#""\uD83D\n""#), "\u{FFFD}\n");
+    }
+
+    #[test]
+    fn bad_unicode_escape_is_an_error() {
+        assert!(json_parse_value(r#""\u12""#).is_err());
+        assert!(json_parse_value(r#""\uZZZZ""#).is_err());
+        assert!(json_parse_value(r#""\u"#).is_err());
+    }
 
     #[test]
     fn very_deep_nesting_is_an_error_not_a_stack_overflow() {
