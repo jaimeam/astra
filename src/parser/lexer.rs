@@ -395,6 +395,32 @@ impl<'a> Lexer<'a> {
         self.peek().kind == TokenKind::Eof
     }
 }
+/// Collect every comment in `source`, in source order.
+///
+/// The parser drops comments; the formatter uses this list to put them
+/// back. Strings are lexed as tokens, so a `#` inside a string literal is
+/// not a comment. Lexing errors are skipped.
+pub fn collect_comments(file: &SourceFile) -> Vec<crate::parser::ast::Comment> {
+    use crate::parser::ast::{Comment, CommentKind};
+    let source = file.content();
+    let mut comments = Vec::new();
+    let mut lexer = TokenKind::lexer(source);
+    while let Some(result) = lexer.next() {
+        let kind = match result {
+            Ok(TokenKind::DocComment(_)) => CommentKind::Doc,
+            Ok(TokenKind::LineComment(_)) => CommentKind::Line,
+            _ => continue,
+        };
+        let range = lexer.span();
+        comments.push(Comment {
+            span: file.span(range.start, range.end),
+            kind,
+            text: source[range.clone()].trim_end().to_string(),
+        });
+    }
+    comments
+}
+
 #[cfg(test)]
 #[path = "lexer_tests.rs"]
 mod tests;

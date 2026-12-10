@@ -3,6 +3,7 @@
 //! Produces a single, deterministic representation of any valid Astra program.
 
 use crate::parser::ast::*;
+use crate::parser::SourceFile;
 
 /// Configuration for the formatter
 #[derive(Debug, Clone)]
@@ -27,6 +28,23 @@ pub struct Formatter {
     config: FormatConfig,
     output: String,
     indent_level: usize,
+    /// Comments from the source, in order, still to be printed.
+    comments: Vec<SourceComment>,
+    next_comment: usize,
+    /// Output length right after the last trailing comment was appended, so
+    /// a second trailing comment is not glued onto the same line.
+    trailing_at: Option<usize>,
+}
+
+/// A comment taken from the source text, ready to be printed again.
+#[derive(Debug, Clone)]
+struct SourceComment {
+    /// Byte offset of the `#` in the source.
+    start: usize,
+    /// Comment text including the leading `#` or `##`, no trailing spaces.
+    text: String,
+    /// Code precedes the comment on its source line (`x = 1  # note`).
+    trailing: bool,
 }
 
 impl Formatter {
@@ -41,26 +59,79 @@ impl Formatter {
             config,
             output: String::new(),
             indent_level: 0,
+            comments: Vec::new(),
+            next_comment: 0,
+            trailing_at: None,
         }
+    }
+
+    /// Format a module and keep the comments found in `source`.
+    ///
+    /// The AST carries no comments, so they are re-lexed from the source and
+    /// printed back by position: own-line comments go on their own line before
+    /// the next item, statement, match arm or closing brace; trailing comments
+    /// go at the end of the previous line. Comments inside an expression that
+    /// the formatter puts on one line move to the next such point.
+    pub fn format_module_with_source(&mut self, module: &Module, source: &SourceFile) -> String {
+        self.comments = crate::parser::lexer::collect_comments(source)
+            .into_iter()
+            .map(|c| {
+                let content = source.content();
+                let line_start = content[..c.span.start].rfind('\n').map_or(0, |i| i + 1);
+                let trailing = !content[line_start..c.span.start].trim().is_empty();
+                SourceComment {
+                    start: c.span.start,
+                    text: c.text,
+                    trailing,
+                }
+            })
+            .collect();
+        let output = self.format_module(module);
+        self.comments.clear();
+        output
     }
 
     /// Format a module and return the formatted source code
     pub fn format_module(&mut self, module: &Module) -> String {
         self.output.clear();
         self.indent_level = 0;
+        self.next_comment = 0;
+        self.trailing_at = None;
+
+        // Comments above the module declaration
+        while self.has_comment_before(module.name.span.start) {
+            let text = self.comments[self.next_comment].text.clone();
+            self.next_comment += 1;
+            self.write(&text);
+            self.newline();
+        }
 
         // Module declaration
         self.write("module ");
         self.format_module_path(&module.name);
         self.newline();
+        let first_item = module.items.first().map_or(usize::MAX, item_start);
+        self.flush_trailing_comments(first_item);
         self.newline();
 
         // Items
         for (i, item) in module.items.iter().enumerate() {
+            let start = item_start(item);
+            self.flush_trailing_comments(start);
             if i > 0 {
                 self.newline();
             }
+            self.flush_comments(start);
             self.format_item(item);
+        }
+
+        // Comments after the last item
+        self.flush_trailing_comments(usize::MAX);
+        if self.has_comment_before(usize::MAX) {
+            if !module.items.is_empty() {
+                self.newline();
+            }
+            self.flush_comments(usize::MAX);
         }
 
         std::mem::take(&mut self.output)
@@ -147,6 +218,7 @@ impl Formatter {
 
         self.indent();
         for variant in &enumdef.variants {
+            self.flush_comments(variant.span.start);
             self.write_indent();
             self.write("| ");
             self.write(&variant.name);
@@ -250,6 +322,7 @@ impl Formatter {
         self.newline();
         self.indent_level += 1;
         for method in &trait_def.methods {
+            self.flush_comments(method.span.start);
             self.write_indent();
             self.write("fn ");
             self.write(&method.name);
@@ -285,6 +358,7 @@ impl Formatter {
         self.newline();
         self.indent_level += 1;
         for method in &impl_block.methods {
+            self.flush_comments(method.span.start);
             self.format_fndef(method);
             self.newline();
         }
@@ -453,7 +527,10 @@ impl Formatter {
 
     fn format_block(&mut self, block: &Block) {
         self.write("{");
-        if block.stmts.is_empty() && block.expr.is_none() {
+        if block.stmts.is_empty()
+            && block.expr.is_none()
+            && !self.has_comment_before(block.span.end)
+        {
             self.write("}");
             return;
         }
@@ -462,15 +539,18 @@ impl Formatter {
         self.indent();
 
         for stmt in &block.stmts {
+            self.flush_comments(stmt_start(stmt));
             self.format_stmt(stmt);
         }
 
         if let Some(expr) = &block.expr {
+            self.flush_comments(expr.span().start);
             self.write_indent();
             self.format_expr(expr);
             self.newline();
         }
 
+        self.flush_comments(block.span.end);
         self.dedent();
         self.write_indent();
         self.write("}");
@@ -634,13 +714,16 @@ impl Formatter {
                     }
                 }
             }
-            Expr::Match { expr, arms, .. } => {
+            Expr::Match {
+                expr, arms, span, ..
+            } => {
                 self.write("match ");
                 self.format_expr(expr);
                 self.write(" {");
                 self.newline();
                 self.indent();
                 for arm in arms {
+                    self.flush_comments(arm.span.start);
                     self.write_indent();
                     self.format_pattern(&arm.pattern);
                     if let Some(guard) = &arm.guard {
@@ -651,6 +734,7 @@ impl Formatter {
                     self.format_expr(&arm.body);
                     self.newline();
                 }
+                self.flush_comments(span.end);
                 self.dedent();
                 self.write_indent();
                 self.write("}");
@@ -902,6 +986,52 @@ impl Formatter {
         self.write("\"\"\"");
     }
 
+    /// Is the next unprinted comment before byte offset `pos`?
+    fn has_comment_before(&self, pos: usize) -> bool {
+        self.comments
+            .get(self.next_comment)
+            .is_some_and(|c| c.start < pos)
+    }
+
+    /// Append trailing comments before `pos` to the end of the last line,
+    /// one per line. Does nothing unless the output is at a line start after
+    /// a non-blank line.
+    fn flush_trailing_comments(&mut self, pos: usize) {
+        while self.has_comment_before(pos) && self.comments[self.next_comment].trailing {
+            let last_line_blank = self.output.is_empty() || self.output.ends_with("\n\n");
+            if !self.output.ends_with('\n')
+                || last_line_blank
+                || self.trailing_at == Some(self.output.len())
+            {
+                return;
+            }
+            let text = self.comments[self.next_comment].text.clone();
+            self.next_comment += 1;
+            self.output.pop();
+            self.output.push_str("  ");
+            self.output.push_str(&text);
+            self.output.push('\n');
+            self.trailing_at = Some(self.output.len());
+        }
+    }
+
+    /// Print every comment before `pos`: trailing ones at the end of the last
+    /// line when possible, the rest on their own lines at the current indent.
+    /// Only acts at a line start, so it never splits a line of code.
+    fn flush_comments(&mut self, pos: usize) {
+        self.flush_trailing_comments(pos);
+        if !(self.output.is_empty() || self.output.ends_with('\n')) {
+            return;
+        }
+        while self.has_comment_before(pos) {
+            let text = self.comments[self.next_comment].text.clone();
+            self.next_comment += 1;
+            self.write_indent();
+            self.write(&text);
+            self.newline();
+        }
+    }
+
     fn write(&mut self, s: &str) {
         self.output.push_str(s);
     }
@@ -928,6 +1058,32 @@ impl Formatter {
 impl Default for Formatter {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Byte offset where an item starts in the source.
+fn item_start(item: &Item) -> usize {
+    match item {
+        Item::Import(i) => i.span.start,
+        Item::TypeDef(i) => i.span.start,
+        Item::EnumDef(i) => i.span.start,
+        Item::FnDef(i) => i.span.start,
+        Item::TraitDef(i) => i.span.start,
+        Item::ImplBlock(i) => i.span.start,
+        Item::EffectDef(i) => i.span.start,
+        Item::Test(i) => i.span.start,
+        Item::Property(i) => i.span.start,
+    }
+}
+
+/// Byte offset where a statement starts in the source.
+fn stmt_start(stmt: &Stmt) -> usize {
+    match stmt {
+        Stmt::Let { span, .. }
+        | Stmt::LetPattern { span, .. }
+        | Stmt::Assign { span, .. }
+        | Stmt::Expr { span, .. }
+        | Stmt::Return { span, .. } => span.start,
     }
 }
 

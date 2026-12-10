@@ -211,6 +211,14 @@ fn documented_function() -> Int {
 }
 ```
 
+`astra fmt` keeps every comment. Own-line comments stay on their own line
+before the next item, statement, match arm, enum variant or closing brace, at
+that line's indent. Trailing comments (`let x = 1  # note`) stay at the end of
+the line, after two spaces. A comment inside an expression that the formatter
+prints on one line (for example between list elements) is moved to the next
+of those places, never dropped. Blank lines between a comment and the next
+item are not kept.
+
 ## Lists and Records
 
 ### Trailing Commas

@@ -359,7 +359,7 @@ fn fmt_file(path: &PathBuf, check: bool) -> Result<FmtResult, Box<dyn std::error
     };
 
     let mut formatter = crate::formatter::Formatter::new();
-    let formatted = formatter.format_module(&module);
+    let formatted = formatter.format_module_with_source(&module, &source_file);
 
     if formatted == source {
         return Ok(FmtResult::Unchanged);

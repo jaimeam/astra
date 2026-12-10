@@ -32,6 +32,9 @@ type mismatch on the paths the checker types. See
 
 ### Fixed
 
+- `astra fmt` deleted every comment (`#`, `##` and trailing). It now keeps them
+  in place and stays idempotent; see `docs/formatting.md`. Block and `match`
+  spans now end at their closing brace.
 - `std.collections.frequencies`, `std.collections.chunks`, `std.iter.reduce`,
   `std.json.parse_int`, `std.io.read_file`, `std.json.parse` (found by the new checker).
 - `astra check` cache replayed stale results after a toolchain upgrade or a change

@@ -763,9 +763,8 @@ impl<'a> Parser<'a> {
         let start_span = self.current_span();
         self.expect(TokenKind::LBrace)?;
         let (stmts, expr) = self.parse_block_stmts()?;
-        self.expect(TokenKind::RBrace)?;
+        let end_span = self.expect(TokenKind::RBrace)?.span;
 
-        let end_span = self.current_span();
         Ok(Block {
             id: NodeId::new(),
             span: start_span.merge(&end_span),
@@ -1861,8 +1860,7 @@ impl<'a> Parser<'a> {
             }
         }
 
-        self.expect(TokenKind::RBrace)?;
-        let end_span = self.current_span();
+        let end_span = self.expect(TokenKind::RBrace)?.span;
 
         Ok(Expr::Match {
             id: NodeId::new(),

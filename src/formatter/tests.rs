@@ -285,3 +285,97 @@ fn test_format_multiline_interpolated_string_preserves_value() {
     assert_eq!(format_source(&output), output);
     assert_eq!(eval_main(&output), eval_main(src));
 }
+
+fn format_keeping_comments(source: &str) -> String {
+    let source_file = SourceFile::new(PathBuf::from("test.astra"), source.to_string());
+    let lexer = Lexer::new(&source_file);
+    let mut parser = Parser::new(lexer, source_file.clone());
+    let module = parser.parse_module().unwrap_or_else(|bag| {
+        let msgs: Vec<_> = bag.diagnostics().iter().map(|d| &d.message).collect();
+        panic!("parse failed: {:?}", msgs)
+    });
+    Formatter::new().format_module_with_source(&module, &source_file)
+}
+
+/// Formatting must keep comments and give the same output a second time.
+fn assert_comments_kept_and_idempotent(source: &str) -> String {
+    let once = format_keeping_comments(source);
+    let twice = format_keeping_comments(&once);
+    assert_eq!(once, twice, "formatting is not idempotent");
+    once
+}
+
+#[test]
+fn test_fmt_keeps_doc_comment_before_fn() {
+    let out = assert_comments_kept_and_idempotent(
+        "module m\n\n## Adds one.\n## Second line.\nfn inc(a: Int) -> Int {\n  a + 1\n}\n",
+    );
+    assert!(
+        out.contains("## Adds one.\n## Second line.\nfn inc"),
+        "{}",
+        out
+    );
+}
+
+#[test]
+fn test_fmt_keeps_line_comment_inside_body() {
+    let out = assert_comments_kept_and_idempotent(
+        "module m\n\nfn f() -> Int {\n  # step one\n  let x = 1\n  # result\n  x\n  # before brace\n}\n",
+    );
+    assert!(
+        out.contains("  # step one\n  let x = 1\n  # result\n  x\n  # before brace\n}"),
+        "{}",
+        out
+    );
+}
+
+#[test]
+fn test_fmt_keeps_trailing_comment() {
+    let out = assert_comments_kept_and_idempotent(
+        "module m\n\nfn f() -> Int {\n  let x = 1  # one\n  x  # done\n}\n",
+    );
+    assert!(
+        out.contains("  let x = 1  # one\n  x  # done\n}"),
+        "{}",
+        out
+    );
+}
+
+#[test]
+fn test_fmt_keeps_comments_between_items_and_at_edges() {
+    let out = assert_comments_kept_and_idempotent(
+        "# header\nmodule m  # name\n\nfn a() -> Int {\n  1\n}\n\n# about b\n\nfn b() -> Int {\n  2\n}\n# the end\n",
+    );
+    assert!(out.starts_with("# header\nmodule m  # name\n"), "{}", out);
+    assert!(out.contains("}\n\n# about b\nfn b"), "{}", out);
+    assert!(out.ends_with("}\n\n# the end\n"), "{}", out);
+}
+
+#[test]
+fn test_fmt_keeps_comments_in_match_enum_and_empty_block() {
+    let out = assert_comments_kept_and_idempotent(
+        "module m\n\nenum C =\n  # first\n  | A\n  | B  # bee\n\nfn f(c: C) -> Int {\n  match c {\n    # arm a\n    A => 1\n    B => 2  # two\n    # last\n  }\n}\n\nfn g() -> Unit {\n  # todo\n}\n",
+    );
+    assert!(out.contains("  # first\n  | A\n  | B  # bee\n"), "{}", out);
+    assert!(
+        out.contains("    # arm a\n    A => 1\n    B => 2  # two\n    # last\n  }"),
+        "{}",
+        out
+    );
+    assert!(out.contains("{\n  # todo\n}"), "{}", out);
+}
+
+#[test]
+fn test_fmt_hash_in_string_is_not_a_comment() {
+    let out = assert_comments_kept_and_idempotent("module m\n\nfn f() -> Text {\n  \"a # b\"\n}\n");
+    assert_eq!(out.matches('#').count(), 1, "{}", out);
+}
+
+#[test]
+fn test_fmt_comment_inside_one_line_expression_is_moved_not_lost() {
+    let out = assert_comments_kept_and_idempotent(
+        "module m\n\nfn f() -> List[Int] {\n  let xs = [\n    1,  # one\n    # two next\n    2,\n  ]\n  xs\n}\n",
+    );
+    assert!(out.contains("# one"), "{}", out);
+    assert!(out.contains("# two next"), "{}", out);
+}
