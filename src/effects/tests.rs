@@ -27,3 +27,9 @@ fn test_effect_subset() {
     assert!(small.is_subset_of(&large));
     assert!(!large.is_subset_of(&small));
 }
+
+#[test]
+fn db_is_a_builtin_effect() {
+    assert_eq!(Effect::from_name("Db"), Some(Effect::Db));
+    assert_eq!(Effect::Db.name(), "Db");
+}

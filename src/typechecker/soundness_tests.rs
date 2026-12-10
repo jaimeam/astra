@@ -421,3 +421,64 @@ fn net_request_without_net_effect_is_rejected() {
         "E2001",
     );
 }
+
+// --- Db ---------------------------------------------------------------------
+
+#[test]
+fn db_calls_well_typed_are_accepted() {
+    assert_ok(
+        "module t\n\
+         import std.db.{DbValue, DbInt, DbText, db_row_int}\n\
+         fn f(name: Text) -> Result[Int, Text] effects(Db) {\n\
+         \x20 Db.open(\":memory:\")?\n\
+         \x20 let n = Db.exec(\"INSERT INTO t VALUES (?, ?)\", [DbInt(1), DbText(name)])?\n\
+         \x20 let rows: List[Map[Text, DbValue]] = Db.query(\"SELECT x FROM t\", [])?\n\
+         \x20 Ok(n + len(rows))\n\
+         }\n",
+    );
+}
+
+#[test]
+fn db_without_db_effect_is_rejected() {
+    assert_err(
+        "module t\n\
+         fn f() -> Bool {\n\
+         \x20 Db.exec(\"DELETE FROM t\", []).is_ok()\n\
+         }\n",
+        "E2001",
+    );
+}
+
+#[test]
+fn db_params_must_be_db_values() {
+    assert_err(
+        "module t\n\
+         fn f() -> Result[Int, Text] effects(Db) {\n\
+         \x20 Db.exec(\"DELETE FROM t WHERE x = ?\", [1])\n\
+         }\n",
+        "E1001",
+    );
+}
+
+#[test]
+fn db_query_rows_are_not_text() {
+    assert_err(
+        "module t\n\
+         fn f() -> Result[Text, Text] effects(Db) {\n\
+         \x20 let rows = Db.query(\"SELECT 1\", [])?\n\
+         \x20 Ok(rows)\n\
+         }\n",
+        "E1001",
+    );
+}
+
+#[test]
+fn db_unknown_method_is_rejected() {
+    let errs = errors(
+        "module t\n\
+         fn f() -> Unit effects(Db) {\n\
+         \x20 Db.connect(\"x\")\n\
+         }\n",
+    );
+    assert!(!errs.is_empty(), "Db.connect should be an error");
+}
