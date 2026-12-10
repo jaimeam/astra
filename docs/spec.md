@@ -403,6 +403,10 @@ Violated invariants produce error E3003.
 | Tuple | `(a, b, c)` | Elements to variables |
 | Guard | `x if x > 0` | Value to `x` if guard passes |
 
+A variant pattern with several fields binds them by position, in the order the
+fields are declared: for `| Pair(zeta: Int, alpha: Text)`, `Pair(z, a)` binds
+`z` to `zeta` and `a` to `alpha`. The pattern must list every field.
+
 ### 9.2 Exhaustiveness
 
 Match expressions on known types (Option, Result, Bool, user enums) must

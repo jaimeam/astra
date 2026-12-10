@@ -107,6 +107,7 @@ pub fn match_pattern(pattern: &Pattern, value: &Value) -> Option<Vec<(String, Va
                     Value::Variant {
                         name: var_name,
                         data: var_data,
+                        field_order,
                     },
                 ) => {
                     if pat_name == var_name {
@@ -120,13 +121,22 @@ pub fn match_pattern(pattern: &Pattern, value: &Value) -> Option<Vec<(String, Va
                                 // Multi-field variant data is stored as a Record
                                 if let Value::Record(ref field_map) = **var_val {
                                     let mut bindings = Vec::new();
-                                    // Positional matching: match patterns to fields by order
-                                    let mut sorted_keys: Vec<_> = field_map.keys().collect();
-                                    sorted_keys.sort();
-                                    if pats.len() != sorted_keys.len() {
+                                    // Positional matching: patterns bind fields in
+                                    // the variant's declaration order. Without a
+                                    // recorded order (not built by a constructor),
+                                    // fall back to sorted names.
+                                    let keys: Vec<&String> = match field_order {
+                                        Some(order) => order.iter().collect(),
+                                        None => {
+                                            let mut sorted: Vec<_> = field_map.keys().collect();
+                                            sorted.sort();
+                                            sorted
+                                        }
+                                    };
+                                    if pats.len() != keys.len() {
                                         return None;
                                     }
-                                    for (pat, key) in pats.iter().zip(sorted_keys.iter()) {
+                                    for (pat, key) in pats.iter().zip(keys.iter()) {
                                         let val = field_map.get(*key)?;
                                         bindings.extend(match_pattern(pat, val)?);
                                     }

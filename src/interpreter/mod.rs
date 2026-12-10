@@ -141,14 +141,17 @@ impl Interpreter {
                     "Some" => Ok(Value::Variant {
                         name: "Some".to_string(),
                         data: None,
+                        field_order: None,
                     }),
                     "Ok" => Ok(Value::Variant {
                         name: "Ok".to_string(),
                         data: None,
+                        field_order: None,
                     }),
                     "Err" => Ok(Value::Variant {
                         name: "Err".to_string(),
                         data: None,
+                        field_order: None,
                     }),
                     _ => {
                         // P6.2: Check user-defined effect names
@@ -1354,6 +1357,7 @@ impl Interpreter {
                     Ok(Value::Variant {
                         name,
                         data: Some(Box::new(args.into_iter().next().unwrap())),
+                        field_order: None,
                     })
                 } else {
                     // Multi-field variant: store as Record
@@ -1364,6 +1368,7 @@ impl Interpreter {
                     Ok(Value::Variant {
                         name,
                         data: Some(Box::new(Value::Record(Rc::new(fields)))),
+                        field_order: Some(field_names),
                     })
                 }
             }

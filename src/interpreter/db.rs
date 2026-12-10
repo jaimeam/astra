@@ -135,7 +135,7 @@ use super::Interpreter;
 fn cell_from_value(value: &Value) -> Result<DbCell, RuntimeError> {
     let mismatch = || RuntimeError::type_mismatch("DbValue", &format!("{:?}", value));
     match value {
-        Value::Variant { name, data } => match (name.as_str(), data.as_deref()) {
+        Value::Variant { name, data, .. } => match (name.as_str(), data.as_deref()) {
             ("DbInt", Some(Value::Int(n))) => Ok(DbCell::Int(*n)),
             ("DbFloat", Some(Value::Float(x))) => Ok(DbCell::Float(*x)),
             ("DbText", Some(Value::Text(s))) => Ok(DbCell::Text(s.clone())),
@@ -152,6 +152,7 @@ fn cell_to_value(cell: DbCell) -> Value {
     let variant = |name: &str, data: Value| Value::Variant {
         name: name.to_string(),
         data: Some(Box::new(data)),
+        field_order: None,
     };
     match cell {
         DbCell::Int(n) => variant("DbInt", Value::Int(n)),
@@ -160,6 +161,7 @@ fn cell_to_value(cell: DbCell) -> Value {
         DbCell::Null => Value::Variant {
             name: "DbNull".to_string(),
             data: None,
+            field_order: None,
         },
     }
 }

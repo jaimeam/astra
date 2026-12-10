@@ -102,7 +102,7 @@ pub(super) fn json_stringify_value(value: &Value) -> String {
             let parts: Vec<String> = elements.iter().map(json_stringify_value).collect();
             format!("[{}]", parts.join(","))
         }
-        Value::Variant { name, data } => {
+        Value::Variant { name, data, .. } => {
             if let Some(d) = data {
                 format!(
                     "{{\"variant\":\"{}\",\"data\":{}}}",

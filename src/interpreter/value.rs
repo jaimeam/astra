@@ -32,6 +32,10 @@ pub enum Value {
     Variant {
         name: String,
         data: Option<Box<Value>>,
+        /// Declared field names of a multi-field variant, in declaration
+        /// order. `data` is then a `Record`; positional patterns and display
+        /// use this order. `None` for nullary and single-field variants.
+        field_order: Option<Rc<Vec<String>>>,
     },
     /// Function closure
     Closure {
@@ -59,7 +63,7 @@ pub enum Value {
     /// Variant constructor for multi-field enums
     VariantConstructor {
         name: String,
-        field_names: Vec<String>,
+        field_names: Rc<Vec<String>>,
     },
     /// v1.1: Future value — represents an async computation that can be awaited.
     /// Contains the closure to execute and a flag indicating if it has been resolved.
@@ -95,7 +99,14 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
         (Value::Some(a), Value::Some(b)) => values_equal(a, b),
         (Value::Ok(a), Value::Ok(b)) => values_equal(a, b),
         (Value::Err(a), Value::Err(b)) => values_equal(a, b),
-        (Value::Variant { name: n1, data: d1 }, Value::Variant { name: n2, data: d2 }) => {
+        (
+            Value::Variant {
+                name: n1, data: d1, ..
+            },
+            Value::Variant {
+                name: n2, data: d2, ..
+            },
+        ) => {
             n1 == n2
                 && match (d1, d2) {
                     (None, None) => true,
@@ -195,7 +206,14 @@ pub fn compare_values_total(a: &Value, b: &Value) -> std::cmp::Ordering {
             }
             xs.len().cmp(&ys.len())
         }
-        (Value::Variant { name: n1, data: d1 }, Value::Variant { name: n2, data: d2 }) => {
+        (
+            Value::Variant {
+                name: n1, data: d1, ..
+            },
+            Value::Variant {
+                name: n2, data: d2, ..
+            },
+        ) => {
             let nc = n1.cmp(n2);
             if nc != Ordering::Equal {
                 return nc;
@@ -375,7 +393,22 @@ pub fn format_value(value: &Value) -> String {
                 .collect();
             format!("{{ {} }}", field_strs.join(", "))
         }
-        Value::Variant { name, data } => {
+        Value::Variant {
+            name,
+            data,
+            field_order,
+        } => {
+            if let (Some(d), Some(order)) = (data, field_order) {
+                if let Value::Record(fields) = d.as_ref() {
+                    let field_strs: Vec<String> = order
+                        .iter()
+                        .filter_map(|k| {
+                            fields.get(k).map(|v| format!("{}: {}", k, format_value(v)))
+                        })
+                        .collect();
+                    return format!("{}({{ {} }})", name, field_strs.join(", "));
+                }
+            }
             if let Some(d) = data {
                 format!("{}({})", name, format_value(d))
             } else {

@@ -1552,6 +1552,68 @@ fn main() -> Int {
     assert!(matches!(result, Value::Int(100)));
 }
 
+#[test]
+fn test_multi_field_variant_pattern_binds_in_declaration_order() {
+    // Fields declared out of alphabetical order and of different types.
+    let source = r#"
+module example
+
+enum E =
+  | Pair(zeta: Int, alpha: Text)
+
+fn main() -> Text {
+  match Pair(1, "a") {
+    Pair(z, a) => "zeta=" + to_text(z) + " alpha=" + a
+  }
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(
+        matches!(result, Value::Text(ref s) if s == "zeta=1 alpha=a"),
+        "got {:?}",
+        result
+    );
+}
+
+#[test]
+fn test_multi_field_variant_pattern_same_type_fields_keep_order() {
+    // Same-type fields out of alphabetical order must not be swapped.
+    let source = r#"
+module example
+
+enum Span =
+  | Range(start: Int, end: Int, label: Text)
+
+fn main() -> Int {
+  match Range(10, 3, "x") {
+    Range(s, e, l) => s * 100 + e
+  }
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Int(1003)), "got {:?}", result);
+}
+
+#[test]
+fn test_multi_field_variant_display_in_declaration_order() {
+    let source = r#"
+module example
+
+enum E =
+  | Pair(zeta: Int, alpha: Text)
+
+fn main() -> Text {
+  to_text(Pair(1, "a"))
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(
+        matches!(result, Value::Text(ref s) if s == "Pair({ zeta: 1, alpha: a })"),
+        "got {:?}",
+        result
+    );
+}
+
 // =========================================================================
 // Generic function tests
 // =========================================================================

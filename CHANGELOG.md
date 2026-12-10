@@ -41,6 +41,11 @@ type mismatch on the paths the checker types. See
 
 ### Fixed
 
+- Positional patterns on enum variants with several fields bound the fields
+  in alphabetical order of their names instead of declaration order, so
+  `Pair(z, a)` for `| Pair(zeta: Int, alpha: Text)` got `z = "a"` at run time
+  while the checker typed `z` as `Int`. They now bind in declaration order,
+  and `to_text` prints such variants' fields in declaration order too.
 - `astra fmt` dropped parentheses that change meaning (`a and (b or c)` became
   `a and b or c`, `-(a - b)` became `-a - b`, `(if c { x } else { y }).f()`
   lost its grouping). It now prints every pair the parser needs and is

@@ -221,6 +221,7 @@ impl Interpreter {
                                 Value::Variant {
                                     name: variant.name.clone(),
                                     data: None,
+                                    field_order: None,
                                 },
                             );
                         } else {
@@ -230,7 +231,7 @@ impl Interpreter {
                                 variant.name.clone(),
                                 Value::VariantConstructor {
                                     name: variant.name.clone(),
-                                    field_names,
+                                    field_names: Rc::new(field_names),
                                 },
                             );
                         }

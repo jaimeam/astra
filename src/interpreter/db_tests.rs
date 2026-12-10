@@ -299,6 +299,7 @@ fn bridge_converts_every_db_value_variant() {
     let v = |name: &str, data: Option<Value>| Value::Variant {
         name: name.to_string(),
         data: data.map(Box::new),
+        field_order: None,
     };
     assert_eq!(
         cell_from_value(&v("DbInt", Some(Value::Int(3)))).unwrap(),
@@ -313,6 +314,6 @@ fn bridge_converts_every_db_value_variant() {
     assert!(cell_from_value(&v("Other", Some(Value::Int(3)))).is_err());
     assert!(matches!(
         cell_to_value(DbCell::Null),
-        Value::Variant { name, data: None } if name == "DbNull"
+        Value::Variant { name, data: None, .. } if name == "DbNull"
     ));
 }
