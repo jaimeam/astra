@@ -1108,6 +1108,11 @@ impl Interpreter {
                 }
             }
             Stmt::Assign { target, value, .. } => {
+                if let Expr::Ident { name, .. } = target.as_ref() {
+                    if self.try_assign_in_place(name, value)? {
+                        return Ok(());
+                    }
+                }
                 let val = self.eval_expr(value)?;
                 match target.as_ref() {
                     Expr::Ident { name, .. } => {
@@ -1132,6 +1137,61 @@ impl Interpreter {
                 Err(RuntimeError::function_return(val))
             }
         }
+    }
+
+    /// Fast path for `x = x.method(args)` with an updating collection method
+    /// (`push`, `set`, `concat`, `add`, `remove`): update `x` in place instead
+    /// of copying the collection. Evaluation order and results are the same
+    /// as the normal path. Returns `Ok(false)` when the statement does not have
+    /// this shape, so the caller evaluates it normally.
+    fn try_assign_in_place(&mut self, name: &str, value: &Expr) -> Result<bool, RuntimeError> {
+        let (method, args) = match value {
+            Expr::MethodCall {
+                receiver,
+                method,
+                args,
+                ..
+            } if matches!(receiver.as_ref(), Expr::Ident { name: r, .. } if r == name)
+                && matches!(
+                    method.as_str(),
+                    "push" | "set" | "concat" | "add" | "remove"
+                ) =>
+            {
+                (method, args)
+            }
+            _ => return Ok(false),
+        };
+        let recv = match self.env.lookup(name) {
+            Some(v @ (Value::List(_) | Value::Map(_) | Value::Set(_))) => v.clone(),
+            _ => return Ok(false),
+        };
+        let mut arg_vals = Vec::with_capacity(args.len());
+        for arg in args {
+            arg_vals.push(self.eval_expr(arg)?);
+        }
+        // The arguments may have rebound `name`; only update in place if it
+        // still holds the receiver we read first.
+        let still_same = self
+            .env
+            .lookup(name)
+            .is_some_and(|cur| value::same_collection(cur, &recv));
+        if still_same {
+            drop(recv);
+            let slot = self
+                .env
+                .lookup_mut(name)
+                .expect("variable was just looked up");
+            if value::apply_in_place(slot, method, &mut arg_vals).is_some() {
+                return Ok(true);
+            }
+            let recv = slot.clone();
+            let val = self.call_method(&recv, method, arg_vals)?;
+            self.env.update(name, val);
+            return Ok(true);
+        }
+        let val = self.call_method(&recv, method, arg_vals)?;
+        self.env.update(name, val);
+        Ok(true)
     }
 
     /// Evaluate a block
@@ -1652,5 +1712,7 @@ impl Default for Interpreter {
         Self::new()
     }
 }
+#[cfg(test)]
+mod sharing_tests;
 #[cfg(test)]
 mod tests;

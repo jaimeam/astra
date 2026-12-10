@@ -1,27 +1,33 @@
 //! Execution environment for the Astra interpreter.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::value::Value;
 
 /// Execution environment using a scope stack for O(1) scope creation.
+///
+/// Scopes are reference-counted so that cloning an environment (done when a
+/// lambda captures it and when a closure is called) costs one pointer copy per
+/// scope instead of copying every binding. A scope is copied only when it is
+/// written while shared (copy-on-write via `Rc::make_mut`).
 #[derive(Debug, Clone, Default)]
 pub struct Environment {
     /// Stack of variable binding scopes (top = innermost scope)
-    scopes: Vec<HashMap<String, Value>>,
+    scopes: Vec<Rc<HashMap<String, Value>>>,
 }
 
 impl Environment {
     /// Create a new environment with one empty scope
     pub fn new() -> Self {
         Self {
-            scopes: vec![HashMap::new()],
+            scopes: vec![Rc::new(HashMap::new())],
         }
     }
 
     /// Push a new empty scope onto the stack (O(1))
     pub fn push_scope(&mut self) {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(Rc::new(HashMap::new()));
     }
 
     /// Pop the top scope off the stack (O(1))
@@ -34,7 +40,7 @@ impl Environment {
     /// Define a variable in the top scope
     pub fn define(&mut self, name: String, value: Value) {
         if let Some(top) = self.scopes.last_mut() {
-            top.insert(name, value);
+            Rc::make_mut(top).insert(name, value);
         }
     }
 
@@ -50,13 +56,25 @@ impl Environment {
 
     /// Update a mutable variable, searching from top scope to bottom
     pub fn update(&mut self, name: &str, value: Value) -> bool {
+        match self.lookup_mut(name) {
+            Some(slot) => {
+                *slot = value;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Mutable access to a variable's value, searching from top scope to bottom.
+    /// The scope holding it is unshared first, so other environments that
+    /// captured it are not affected.
+    pub fn lookup_mut(&mut self, name: &str) -> Option<&mut Value> {
         for scope in self.scopes.iter_mut().rev() {
             if scope.contains_key(name) {
-                scope.insert(name.to_string(), value);
-                return true;
+                return Rc::make_mut(scope).get_mut(name);
             }
         }
-        false
+        None
     }
 
     /// Check if the environment has no user-defined bindings

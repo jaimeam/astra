@@ -272,6 +272,73 @@ pub fn set_remove(elements: &[Value], val: &Value) -> Vec<Value> {
     new
 }
 
+/// True when `a` and `b` are the same shared collection (same `Rc`).
+pub fn same_collection(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::List(x), Value::List(y)) | (Value::Set(x), Value::Set(y)) => Rc::ptr_eq(x, y),
+        (Value::Map(x), Value::Map(y)) => Rc::ptr_eq(x, y),
+        _ => false,
+    }
+}
+
+/// Apply an updating collection method (`push`, `set`, `concat`, `add`,
+/// `remove`) to `target` in place, producing the same value the method would
+/// return. Used for `x = x.method(...)`, where the old value of `x` is dropped
+/// anyway: when `x` holds the only reference, no copy is made, which turns
+/// building a collection in a loop from O(n^2) into O(n).
+///
+/// Returns `None` (and leaves `target` untouched) for any other combination,
+/// including every case where the method would fail; the caller then takes the
+/// normal path, which reports the error.
+pub fn apply_in_place(target: &mut Value, method: &str, args: &mut Vec<Value>) -> Option<()> {
+    match (target, method, args.len()) {
+        (Value::List(items), "push", 1) => {
+            Rc::make_mut(items).push(args.pop()?);
+        }
+        (Value::List(items), "set", 2) => {
+            let idx = match &args[0] {
+                Value::Int(i) if *i >= 0 && (*i as usize) < items.len() => *i as usize,
+                _ => return None,
+            };
+            Rc::make_mut(items)[idx] = args.pop()?;
+        }
+        (Value::List(items), "concat", 1) => {
+            let other = match &args[0] {
+                Value::List(other) => other.clone(),
+                _ => return None,
+            };
+            Rc::make_mut(items).extend(other.iter().cloned());
+        }
+        (Value::Map(entries), "set", 2) => {
+            let value = args.pop()?;
+            let key = args.pop()?;
+            let entries = Rc::make_mut(entries);
+            match map_search(entries, &key) {
+                Ok(i) => entries[i].1 = value,
+                Err(i) => entries.insert(i, (key, value)),
+            }
+        }
+        (Value::Map(entries), "remove", 1) => {
+            if let Ok(i) = map_search(entries, &args[0]) {
+                Rc::make_mut(entries).remove(i);
+            }
+        }
+        (Value::Set(elements), "add", 1) => {
+            let val = args.pop()?;
+            if let Err(i) = set_search(elements, &val) {
+                Rc::make_mut(elements).insert(i, val);
+            }
+        }
+        (Value::Set(elements), "remove", 1) => {
+            if let Ok(i) = set_search(elements, &args[0]) {
+                Rc::make_mut(elements).remove(i);
+            }
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
 /// Build a sorted map from an unsorted vec of pairs.
 pub fn sorted_map_from(mut entries: Vec<(Value, Value)>) -> Vec<(Value, Value)> {
     entries.sort_by(|(a, _), (b, _)| compare_values_total(a, b));
