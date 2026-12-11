@@ -147,6 +147,14 @@ type mismatch on the paths the checker types. See
   `Fs = Fs.read_only("dir")` (reads real files under `dir`, refuses writes).
   Paths are relative to the project root. A malformed mock fails the test with
   the reason. See `docs/testing.md`.
+- `Db` backend over Cloudflare D1 (HTTP): set `ASTRA_DB_D1_URL` to route
+  `Db.open`/`Db.exec`/`Db.query` to the D1 `/query` endpoint instead of a local
+  SQLite file (native SQLite and `Db.memory()` are unchanged). `Db.open` becomes
+  a no-op; bound parameters are sent as their native JSON types so an integer
+  parameter stays an integer; result rows and `meta.changes` map back to the
+  same `DbValue`s and rows-changed count. API and SQL errors become `Err`, never
+  an abort, and error messages never contain the URL or the token. See the `Db`
+  section of `docs/effects.md`.
 - Error codes E1017 (unknown method) and E1018 (assignment to immutable binding).
 
 ## [1.0.0] - 2026-03-05

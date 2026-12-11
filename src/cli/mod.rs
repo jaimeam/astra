@@ -7,8 +7,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::interpreter::{
-    Capabilities, ClockCapability, ConsoleCapability, EnvCapability, FixedClock, FsCapability,
-    Interpreter, MockConsole, NetCapability, RandCapability, SeededRand, Value,
+    Capabilities, ClockCapability, ConsoleCapability, DbCapability, EnvCapability, FixedClock,
+    FsCapability, Interpreter, MockConsole, NetCapability, RandCapability, SeededRand, Value,
 };
 use crate::parser::{Lexer, Parser as AstraParser, SourceFile};
 
@@ -1431,7 +1431,13 @@ fn run_program(file: &PathBuf, args: &[String]) -> Result<(), Box<dyn std::error
         .parse_module()
         .map_err(|e| format!("Parse error:\n{}", e.format_text(&source)))?;
 
-    // Set up capabilities — provide all real capabilities for `astra run`
+    // Set up capabilities — provide all real capabilities for `astra run`.
+    // The `Db` capability is Cloudflare D1 over HTTP when `ASTRA_DB_D1_URL` is
+    // set, otherwise a local SQLite file (see `interpreter::d1db`).
+    let db: Box<dyn DbCapability> = match crate::interpreter::D1Db::from_env() {
+        Some(d1) => Box::new(d1),
+        None => Box::new(crate::interpreter::SqliteDb::new()),
+    };
     let capabilities = Capabilities {
         console: Some(Box::new(RealConsole)),
         env: Some(Box::new(RealEnv::new(args.to_vec()))),
@@ -1439,7 +1445,7 @@ fn run_program(file: &PathBuf, args: &[String]) -> Result<(), Box<dyn std::error
         net: Some(Box::new(RealNet)),
         clock: Some(Box::new(RealClock)),
         rand: Some(Box::new(RealRand::new())),
-        db: Some(Box::new(crate::interpreter::SqliteDb::new())),
+        db: Some(db),
     };
 
     // Create interpreter and run

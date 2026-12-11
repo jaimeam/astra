@@ -194,6 +194,25 @@ fn user_name(id: Int) -> Result[Option[Text], Text] effects(Db) {
 `DbValue` comes from `std.db`; see `docs/stdlib.md`. In tests, use
 `using effects(Db = Db.memory())` for a private in-memory database.
 
+#### Cloudflare D1 backend
+
+By default `Db` opens a local SQLite file. When `astra run` is given
+`ASTRA_DB_D1_URL` (the D1 `/query` endpoint, e.g.
+`https://api.cloudflare.com/client/v4/accounts/<account>/d1/database/<id>/query`),
+it routes the same three methods to that database over HTTP instead:
+
+- `ASTRA_DB_D1_URL` — the `/query` endpoint; empty/unset means local SQLite.
+- `ASTRA_DB_D1_TOKEN` — optional; sent as `Authorization: Bearer <token>`.
+
+The surface is unchanged: `Db.open(path)` becomes a no-op (the database is
+fixed by the URL), `Db.exec` returns `meta.changes` as the rows-changed count,
+and `Db.query` returns the rows. Bound parameters are sent as their native JSON
+types (a `DbInt` as a number, a `DbText` as a string, `DbNull` as null), so an
+integer parameter never turns into text. Result cells round-trip: JSON integers
+become `DbInt`, JSON floats `DbFloat`, strings `DbText`, null `DbNull`. API and
+SQL errors (including D1's `errors` array on an HTTP 200) become `Err`, never
+an abort, and error messages never contain the URL or the token.
+
 ## Effect Propagation
 
 If function `A` calls function `B`, and `B` declares effects, then `A` must also declare those effects (or a superset):

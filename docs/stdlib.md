@@ -497,6 +497,10 @@ One connection per process: `Db.open` replaces any open connection, and
 `":memory:"` opens a private in-memory database. Calling `exec` or `query`
 before `open` returns `Err`. Each call runs exactly one SQL statement.
 
+A second backend, Cloudflare D1 over HTTP, is selected with the
+`ASTRA_DB_D1_URL` environment variable (see `docs/effects.md`); with it,
+`Db.open` is a no-op and the same three methods hit the D1 `/query` endpoint.
+
 Values are passed only as bound parameters (`?` or `?1`, `?2`, ... in the SQL),
 never spliced into the SQL text. Parameters and result cells are `DbValue`
 (from `std.db`):

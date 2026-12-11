@@ -3,6 +3,7 @@
 //! Executes Astra code with capability-controlled effects.
 
 pub mod capabilities;
+pub mod d1db;
 pub mod db;
 pub mod environment;
 pub mod error;
@@ -20,6 +21,7 @@ use std::rc::Rc;
 use crate::parser::ast::*;
 
 pub use capabilities::*;
+pub use d1db::D1Db;
 pub use db::SqliteDb;
 pub use environment::Environment;
 pub use error::{check_arity, CallFrame, RuntimeError};
