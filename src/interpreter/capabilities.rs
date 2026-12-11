@@ -150,6 +150,9 @@ pub enum DbCell {
 /// One result row: `(column name, value)` in column order.
 pub type DbRow = Vec<(String, DbCell)>;
 
+/// One statement of a `Db.batch`: SQL plus bound parameters.
+pub type DbStatement = (String, Vec<DbCell>);
+
 /// Capability interface for Db effect (one connection per capability).
 pub trait DbCapability {
     /// Open (or create) the database at `path`, replacing any open connection.
@@ -158,6 +161,12 @@ pub trait DbCapability {
     fn exec(&self, sql: &str, params: &[DbCell]) -> Result<i64, String>;
     /// Run one query with bound parameters; returns every row.
     fn query(&self, sql: &str, params: &[DbCell]) -> Result<Vec<DbRow>, String>;
+    /// Run several statements atomically (all or nothing); returns the total
+    /// rows changed. The default refuses, so capabilities written before
+    /// `Db.batch` existed keep compiling.
+    fn batch(&self, _statements: &[DbStatement]) -> Result<i64, String> {
+        Err("Db.batch is not supported by this Db capability".to_string())
+    }
 }
 
 /// Runtime capabilities

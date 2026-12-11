@@ -228,6 +228,13 @@ impl TypeChecker {
                 vec![Type::Text, list(db_value())],
                 res(list(Type::map(Type::Text, db_value())), Type::Text),
             ),
+            ("Db", "batch") => Sig::new(
+                vec![list(Type::Record(vec![
+                    ("sql".to_string(), Type::Text),
+                    ("params".to_string(), list(db_value())),
+                ]))],
+                res(Type::Int, Type::Text),
+            ),
             _ => return None,
         };
         Some(sig)
@@ -242,7 +249,7 @@ impl TypeChecker {
             "Clock" => &["now", "sleep", "today"],
             "Rand" => &["int", "bool", "float"],
             "Env" => &["get", "args"],
-            "Db" => &["open", "exec", "query"],
+            "Db" => &["open", "exec", "query", "batch"],
             "Map" => &["new", "from"],
             "Set" => &["new", "from"],
             _ => &[],

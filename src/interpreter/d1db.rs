@@ -28,7 +28,7 @@
 
 use std::time::Duration;
 
-use super::capabilities::{DbCapability, DbCell, DbRow};
+use super::capabilities::{DbCapability, DbCell, DbRow, DbStatement};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -61,13 +61,9 @@ impl D1Db {
         Some(Self { url, token, agent })
     }
 
-    /// Send one statement and return the parsed `(rows, changes)`.
-    fn run(&self, sql: &str, params: &[DbCell]) -> Result<(Vec<DbRow>, i64), String> {
-        let body = serde_json::json!({
-            "sql": sql,
-            "params": params.iter().map(cell_to_json).collect::<Vec<_>>(),
-        });
-
+    /// POST a request body and return the parsed JSON response, with the
+    /// transport/status/API-error handling shared by `run` and `batch`.
+    fn call(&self, body: serde_json::Value) -> Result<serde_json::Value, String> {
         let mut request = self
             .agent
             .post(&self.url)
@@ -104,41 +100,96 @@ impl D1Db {
             return Err("D1 query failed (success: false)".to_string());
         }
 
-        let statement = json
-            .get("result")
-            .and_then(|v| v.as_array())
-            .and_then(|a| a.first())
-            .ok_or_else(|| "D1 query returned no result entry".to_string())?;
+        Ok(json)
+    }
 
-        if statement.get("success").and_then(|v| v.as_bool()) == Some(false) {
-            return Err("D1 statement failed (success: false)".to_string());
-        }
-
-        let results = statement
-            .get("results")
-            .and_then(|v| v.as_array())
-            .ok_or_else(|| "D1 statement has no `results` array".to_string())?;
-
-        let mut rows = Vec::with_capacity(results.len());
-        for result in results {
-            let object = result
-                .as_object()
-                .ok_or_else(|| "D1 result row is not an object".to_string())?;
-            let mut row = Vec::with_capacity(object.len());
-            for (name, value) in object {
-                row.push((name.clone(), cell_from_json(value)?));
-            }
-            rows.push(row);
-        }
-
-        let changes = statement
-            .get("meta")
-            .and_then(|m| m.get("changes"))
-            .and_then(|c| c.as_i64())
-            .unwrap_or(0);
-
+    /// Send one statement and return the parsed `(rows, changes)`.
+    fn run(&self, sql: &str, params: &[DbCell]) -> Result<(Vec<DbRow>, i64), String> {
+        let body = serde_json::json!({
+            "sql": sql,
+            "params": params.iter().map(cell_to_json).collect::<Vec<_>>(),
+        });
+        let json = self.call(body)?;
+        let (rows, changes) = parse_statement(
+            json.get("result")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first())
+                .ok_or_else(|| "D1 query returned no result entry".to_string())?,
+        )?;
         Ok((rows, changes))
     }
+}
+
+impl DbCapability for D1Db {
+    fn open(&self, _path: &str) -> Result<(), String> {
+        // The database is fixed by the URL; there is no file to open.
+        Ok(())
+    }
+
+    fn exec(&self, sql: &str, params: &[DbCell]) -> Result<i64, String> {
+        let (_, changes) = self.run(sql, params)?;
+        Ok(changes)
+    }
+
+    fn query(&self, sql: &str, params: &[DbCell]) -> Result<Vec<DbRow>, String> {
+        let (rows, _) = self.run(sql, params)?;
+        Ok(rows)
+    }
+
+    fn batch(&self, statements: &[DbStatement]) -> Result<i64, String> {
+        let body = serde_json::json!({
+            "batch": statements
+                .iter()
+                .map(|(sql, params)| serde_json::json!({
+                    "sql": sql,
+                    "params": params.iter().map(cell_to_json).collect::<Vec<_>>(),
+                }))
+                .collect::<Vec<_>>(),
+        });
+        let json = self.call(body)?;
+        let entries = json
+            .get("result")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| "D1 batch returned no result array".to_string())?;
+        let mut total = 0i64;
+        for entry in entries {
+            let (_, changes) = parse_statement(entry)?;
+            total += changes;
+        }
+        Ok(total)
+    }
+}
+
+/// Parse one `result[i]` entry into its rows and `meta.changes`.
+fn parse_statement(statement: &serde_json::Value) -> Result<(Vec<DbRow>, i64), String> {
+    if statement.get("success").and_then(|v| v.as_bool()) == Some(false) {
+        return Err("D1 statement failed (success: false)".to_string());
+    }
+
+    let results = statement
+        .get("results")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "D1 statement has no `results` array".to_string())?;
+
+    let mut rows = Vec::with_capacity(results.len());
+    for result in results {
+        let object = result
+            .as_object()
+            .ok_or_else(|| "D1 result row is not an object".to_string())?;
+        let mut row = Vec::with_capacity(object.len());
+        for (name, value) in object {
+            row.push((name.clone(), cell_from_json(value)?));
+        }
+        rows.push(row);
+    }
+
+    let changes = statement
+        .get("meta")
+        .and_then(|m| m.get("changes"))
+        .and_then(|c| c.as_i64())
+        .unwrap_or(0);
+
+    Ok((rows, changes))
 }
 
 fn collect_errors(json: &serde_json::Value) -> Vec<String> {
@@ -184,23 +235,6 @@ fn cell_from_json(value: &serde_json::Value) -> Result<DbCell, String> {
         serde_json::Value::Object(_) => {
             Err("D1 returned an object where a column value was expected".to_string())
         }
-    }
-}
-
-impl DbCapability for D1Db {
-    fn open(&self, _path: &str) -> Result<(), String> {
-        // The database is fixed by the URL; there is no file to open.
-        Ok(())
-    }
-
-    fn exec(&self, sql: &str, params: &[DbCell]) -> Result<i64, String> {
-        let (_, changes) = self.run(sql, params)?;
-        Ok(changes)
-    }
-
-    fn query(&self, sql: &str, params: &[DbCell]) -> Result<Vec<DbRow>, String> {
-        let (rows, _) = self.run(sql, params)?;
-        Ok(rows)
     }
 }
 
@@ -291,6 +325,84 @@ mod tests {
         let (url, _) = spawn_server();
         let db = D1Db::new(&url, None).unwrap();
         assert_eq!(db.exec("insert", &[]).unwrap(), 3);
+    }
+
+    /// A server that answers one fixed JSON body to every POST, so tests can
+    /// script the D1 batch response.
+    fn spawn_fixed_server(response: &'static str) -> String {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            for mut request in server.incoming_requests() {
+                let mut body = String::new();
+                request.as_reader().read_to_string(&mut body).unwrap();
+                let _ = request.respond(tiny_http::Response::from_string(response));
+            }
+        });
+        format!("http://127.0.0.1:{}", port)
+    }
+
+    #[test]
+    fn batch_sends_the_batch_form_and_sums_changes() {
+        let url = spawn_fixed_server(
+            r#"{"result":[{"success":true,"results":[],"meta":{"changes":1}},{"success":true,"results":[],"meta":{"changes":2}}],"success":true,"errors":[],"messages":[]}"#,
+        );
+        let db = D1Db::new(&url, None).unwrap();
+        let statements = vec![
+            ("INSERT INTO t VALUES (?)".to_string(), vec![DbCell::Int(1)]),
+            ("INSERT INTO t VALUES (?)".to_string(), vec![DbCell::Int(2)]),
+        ];
+        assert_eq!(db.batch(&statements).unwrap(), 3);
+    }
+
+    #[test]
+    fn batch_request_uses_the_batch_array_form() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let bodies: Arc<Mutex<Vec<String>>> = Arc::default();
+        let recorded = bodies.clone();
+        std::thread::spawn(move || {
+            for mut request in server.incoming_requests() {
+                let mut body = String::new();
+                request.as_reader().read_to_string(&mut body).unwrap();
+                recorded.lock().unwrap().push(body);
+                let _ = request.respond(tiny_http::Response::from_string(
+                    r#"{"result":[{"success":true,"results":[],"meta":{"changes":0}}],"success":true,"errors":[],"messages":[]}"#,
+                ));
+            }
+        });
+        let db = D1Db::new(&format!("http://127.0.0.1:{}", port), None).unwrap();
+        let _ = db.batch(&[
+            ("INSERT INTO a VALUES (?)".to_string(), vec![DbCell::Int(1)]),
+            (
+                "INSERT INTO b VALUES (?, ?)".to_string(),
+                vec![DbCell::Text("x".into()), DbCell::Null],
+            ),
+        ]);
+        let body: serde_json::Value = serde_json::from_str(&bodies.lock().unwrap()[0]).unwrap();
+        let batch = body.get("batch").unwrap().as_array().unwrap();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(
+            batch[0].get("sql").unwrap().as_str(),
+            Some("INSERT INTO a VALUES (?)")
+        );
+        assert!(batch[0].get("params").unwrap().as_array().unwrap()[0].is_i64());
+        assert_eq!(
+            batch[1].get("params").unwrap().as_array().unwrap()[1],
+            serde_json::Value::Null
+        );
+    }
+
+    #[test]
+    fn batch_propagates_an_error() {
+        let url = spawn_fixed_server(
+            r#"{"result":null,"success":true,"errors":[{"code":7500,"message":"no such table: t"}],"messages":[]}"#,
+        );
+        let db = D1Db::new(&url, None).unwrap();
+        let err = db
+            .batch(&[("INSERT INTO t VALUES (?)".to_string(), vec![DbCell::Int(1)])])
+            .unwrap_err();
+        assert_eq!(err, "no such table: t");
     }
 
     #[test]

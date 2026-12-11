@@ -97,6 +97,37 @@ fn transactions_via_exec_roll_back() {
 }
 
 #[test]
+fn batch_runs_statements_atomically_and_rolls_back_on_failure() {
+    let db = opened_memory_db();
+    db.exec("CREATE TABLE t (x INT UNIQUE)", &[]).unwrap();
+    // Two statements succeed and their changes are summed.
+    let n = db
+        .batch(&[
+            ("INSERT INTO t VALUES (?)".to_string(), vec![DbCell::Int(1)]),
+            ("INSERT INTO t VALUES (?)".to_string(), vec![DbCell::Int(2)]),
+        ])
+        .unwrap();
+    assert_eq!(n, 2);
+    assert_eq!(
+        db.query("SELECT COUNT(*) AS c FROM t", &[]).unwrap()[0][0].1,
+        DbCell::Int(2)
+    );
+    // A mid-batch failure leaves nothing behind: the second insert violates the
+    // UNIQUE constraint, so the first insert is rolled back too.
+    let err = db
+        .batch(&[
+            ("INSERT INTO t VALUES (?)".to_string(), vec![DbCell::Int(3)]),
+            ("INSERT INTO t VALUES (?)".to_string(), vec![DbCell::Int(1)]),
+        ])
+        .unwrap_err();
+    assert!(err.contains("UNIQUE"), "{}", err);
+    assert_eq!(
+        db.query("SELECT COUNT(*) AS c FROM t", &[]).unwrap()[0][0].1,
+        DbCell::Int(2)
+    );
+}
+
+#[test]
 fn bad_sql_and_constraint_violations_are_errors() {
     let db = opened_memory_db();
     assert!(db
@@ -279,6 +310,36 @@ fn main() -> Text effects(Db) {
     };
     assert!(text.contains("Db.open"), "{}", text);
     assert!(text.contains("syntax error"), "{}", text);
+}
+
+#[test]
+fn astra_batch_runs_statements_atomically() {
+    let source = r#"
+module example
+
+import std.db.{DbInt}
+
+fn main() -> Text effects(Db) {
+  Db.open(":memory:")?
+  Db.exec("CREATE TABLE t (x INT UNIQUE)", [])?
+  let n = Db.batch([
+    { sql = "INSERT INTO t VALUES (?)", params = [DbInt(1)] },
+    { sql = "INSERT INTO t VALUES (?)", params = [DbInt(2)] },
+  ])
+  let bad = Db.batch([
+    { sql = "INSERT INTO t VALUES (?)", params = [DbInt(3)] },
+    { sql = "INSERT INTO t VALUES (?)", params = [DbInt(1)] },
+  ])
+  let n_text = match n { Ok(v) => to_text(v) Err(e) => "err:" + e }
+  "${n_text} ${bad.is_ok()}"
+}
+"#;
+    let value = eval_with_db(source, Some(SqliteDb::new())).unwrap();
+    assert!(
+        matches!(&value, Value::Text(t) if t == "2 false"),
+        "{:?}",
+        value
+    );
 }
 
 #[test]

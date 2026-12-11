@@ -492,6 +492,7 @@ fixtures (see `docs/testing.md`); any other `Net = ...` mock answers every
 | `Db.open(path)` | `(Text) -> Result[Unit, Text]` | Open (or create) a database file |
 | `Db.exec(sql, params)` | `(Text, List[DbValue]) -> Result[Int, Text]` | Run one statement, return rows changed |
 | `Db.query(sql, params)` | `(Text, List[DbValue]) -> Result[List[Map[Text, DbValue]], Text]` | Run one query, return every row |
+| `Db.batch(statements)` | `(List[{sql: Text, params: List[DbValue]}]) -> Result[Int, Text]` | Run several statements atomically (a transaction on SQLite, one batch on D1); total rows changed |
 
 One connection per process: `Db.open` replaces any open connection, and
 `":memory:"` opens a private in-memory database. Calling `exec` or `query`
@@ -518,25 +519,24 @@ column name; alias columns to keep names unique (a later duplicate wins).
 `exec` returns the number of rows changed, `0` for statements that change no
 rows (`CREATE`, `BEGIN`, ...). SQL errors (syntax, missing table, constraint
 violation) are `Err` with SQLite's message, which never contains the parameter
-values. Transactions are plain statements:
+values. An atomic multi-statement write is `Db.batch`, which on SQLite wraps the
+statements in a transaction and on D1 sends them as one batch:
 
 ```astra
 import std.db.{DbValue, DbInt, DbText}
 
 fn add_user(id: Int, name: Text) -> Result[Unit, Text] effects(Db) {
-  Db.exec("BEGIN", [])?
-  match Db.exec("INSERT INTO users (id, name) VALUES (?, ?)", [DbInt(id), DbText(name)]) {
-    Ok(_) => {
-      Db.exec("COMMIT", [])?
-      Ok(())
-    }
-    Err(e) => {
-      Db.exec("ROLLBACK", [])?
-      Err(e)
-    }
-  }
+  Db.batch([
+    { sql = "INSERT INTO users (id, name) VALUES (?, ?)", params = [DbInt(id), DbText(name)] },
+    { sql = "INSERT INTO audit (who, what) VALUES (?, ?)", params = [DbText(name), DbText("added")] },
+  ])?
+  Ok(())
 }
 ```
+
+`BEGIN`/`COMMIT`/`ROLLBACK` as plain `exec` calls also work on the native SQLite
+backend, but they are not portable to D1 (which has no interactive
+transactions); prefer `Db.batch` for anything that must be atomic.
 
 ---
 

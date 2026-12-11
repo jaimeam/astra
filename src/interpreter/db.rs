@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::Connection;
 
-use super::capabilities::{DbCapability, DbCell, DbRow};
+use super::capabilities::{DbCapability, DbCell, DbRow, DbStatement};
 
 /// A `Db` capability backed by one SQLite connection.
 #[derive(Default)]
@@ -121,6 +121,39 @@ impl DbCapability for SqliteDb {
             Ok(out)
         })
     }
+
+    fn batch(&self, statements: &[DbStatement]) -> Result<i64, String> {
+        self.with_conn(|conn| {
+            conn.execute_batch("BEGIN").map_err(|e| e.to_string())?;
+            let mut total = 0i64;
+            let result = (|| -> Result<i64, String> {
+                for (sql, params) in statements {
+                    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+                    let values = params_of(params);
+                    let before = conn.total_changes();
+                    let mut rows = stmt
+                        .query(rusqlite::params_from_iter(values.iter()))
+                        .map_err(|e| e.to_string())?;
+                    while rows.next().map_err(|e| e.to_string())?.is_some() {}
+                    drop(rows);
+                    if conn.total_changes() != before {
+                        total += conn.changes() as i64;
+                    }
+                }
+                Ok(total)
+            })();
+            match result {
+                Ok(total) => {
+                    conn.execute_batch("COMMIT").map_err(|e| e.to_string())?;
+                    Ok(total)
+                }
+                Err(e) => {
+                    let _ = conn.execute_batch("ROLLBACK");
+                    Err(e)
+                }
+            }
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +229,52 @@ fn sql_and_params(args: &[Value]) -> Result<(String, Vec<DbCell>), RuntimeError>
     Ok((sql, params))
 }
 
+/// Read the one argument of `Db.batch`: a list of `{sql, params}` records.
+fn batch_statements(args: &[Value]) -> Result<Vec<DbStatement>, RuntimeError> {
+    if args.len() != 1 {
+        return Err(RuntimeError::arity_mismatch(1, args.len()));
+    }
+    let items = match &args[0] {
+        Value::List(items) => items,
+        _ => {
+            return Err(RuntimeError::type_mismatch(
+                "List[{sql: Text, params: List[DbValue]}]",
+                "other",
+            ))
+        }
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items.iter() {
+        let fields = match item {
+            Value::Record(fields) => fields,
+            _ => {
+                return Err(RuntimeError::type_mismatch(
+                    "batch statement record",
+                    "other",
+                ))
+            }
+        };
+        let sql = match fields.get("sql") {
+            Some(Value::Text(s)) => s.clone(),
+            _ => return Err(RuntimeError::type_mismatch("Text field `sql`", "other")),
+        };
+        let params = match fields.get("params") {
+            Some(Value::List(ps)) => ps
+                .iter()
+                .map(cell_from_value)
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => {
+                return Err(RuntimeError::type_mismatch(
+                    "List[DbValue] field `params`",
+                    "other",
+                ))
+            }
+        };
+        out.push((sql, params));
+    }
+    Ok(out)
+}
+
 fn result_value<T>(result: Result<T, String>, ok: impl FnOnce(T) -> Value) -> Value {
     match result {
         Ok(v) => Value::Ok(Box::new(ok(v))),
@@ -237,6 +316,10 @@ impl Interpreter {
                         rows.into_iter().map(row_to_value).collect(),
                     ))
                 }))
+            }
+            "batch" => {
+                let statements = batch_statements(&args)?;
+                Ok(result_value(db.batch(&statements), Value::Int))
             }
             _ => Err(RuntimeError::unknown_method("Db", method)),
         }

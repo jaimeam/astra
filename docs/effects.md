@@ -190,6 +190,7 @@ fn user_name(id: Int) -> Result[Option[Text], Text] effects(Db) {
 | `Db.open(path)` | `(Text) -> Result[Unit, Text]` | Open or create a SQLite file (`":memory:"` for in-memory) |
 | `Db.exec(sql, params)` | `(Text, List[DbValue]) -> Result[Int, Text]` | Run one statement; rows changed |
 | `Db.query(sql, params)` | `(Text, List[DbValue]) -> Result[List[Map[Text, DbValue]], Text]` | Run one query; one map per row |
+| `Db.batch(statements)` | `(List[{sql: Text, params: List[DbValue]}]) -> Result[Int, Text]` | Run several statements atomically; total rows changed |
 
 `DbValue` comes from `std.db`; see `docs/stdlib.md`. In tests, use
 `using effects(Db = Db.memory())` for a private in-memory database.
@@ -206,12 +207,15 @@ it routes the same three methods to that database over HTTP instead:
 
 The surface is unchanged: `Db.open(path)` becomes a no-op (the database is
 fixed by the URL), `Db.exec` returns `meta.changes` as the rows-changed count,
-and `Db.query` returns the rows. Bound parameters are sent as their native JSON
-types (a `DbInt` as a number, a `DbText` as a string, `DbNull` as null), so an
-integer parameter never turns into text. Result cells round-trip: JSON integers
-become `DbInt`, JSON floats `DbFloat`, strings `DbText`, null `DbNull`. API and
-SQL errors (including D1's `errors` array on an HTTP 200) become `Err`, never
-an abort, and error messages never contain the URL or the token.
+and `Db.query` returns the rows. `Db.batch` sends the statements as D1's
+atomic `batch` array (one HTTP round trip, all-or-nothing), so a multi-statement
+write that must not be torn stays atomic on D1 — the same way the native
+backend wraps it in a transaction. Bound parameters are sent as their native
+JSON types (a `DbInt` as a number, a `DbText` as a string, `DbNull` as null),
+so an integer parameter never turns into text. Result cells round-trip: JSON
+integers become `DbInt`, JSON floats `DbFloat`, strings `DbText`, null `DbNull`.
+API and SQL errors (including D1's `errors` array on an HTTP 200) become `Err`,
+never an abort, and error messages never contain the URL or the token.
 
 ## Effect Propagation
 

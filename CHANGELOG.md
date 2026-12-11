@@ -155,6 +155,10 @@ type mismatch on the paths the checker types. See
   same `DbValue`s and rows-changed count. API and SQL errors become `Err`, never
   an abort, and error messages never contain the URL or the token. See the `Db`
   section of `docs/effects.md`.
+- `Db.batch(statements)` — `(List[{sql: Text, params: List[DbValue]}]) ->
+  Result[Int, Text]`: run several statements atomically. On native SQLite it
+  wraps them in a transaction; on the D1 backend it sends them as one atomic
+  `batch` array. Returns the total rows changed.
 - Error codes E1017 (unknown method) and E1018 (assignment to immutable binding).
 
 ## [1.0.0] - 2026-03-05
