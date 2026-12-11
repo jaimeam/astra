@@ -26,6 +26,9 @@ These types are built into the language and always available:
 
 ## Built-in Functions
 
+A local binding (`let`, parameter, pattern variable) with the same name as a
+built-in function shadows it within its scope (see `docs/spec.md` 1.3).
+
 These functions are always available without imports.
 
 ### I/O

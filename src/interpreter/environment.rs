@@ -15,6 +15,10 @@ use super::value::Value;
 pub struct Environment {
     /// Stack of variable binding scopes (top = innermost scope)
     scopes: Vec<Rc<HashMap<String, Value>>>,
+    /// Indices of scopes that start a top-level function call. Top-level
+    /// functions run on the caller's scope stack, so a name found below the
+    /// innermost frame start belongs to a caller, not to the current body.
+    frame_starts: Vec<usize>,
 }
 
 impl Environment {
@@ -22,6 +26,7 @@ impl Environment {
     pub fn new() -> Self {
         Self {
             scopes: vec![Rc::new(HashMap::new())],
+            frame_starts: Vec::new(),
         }
     }
 
@@ -30,10 +35,19 @@ impl Environment {
         self.scopes.push(Rc::new(HashMap::new()));
     }
 
+    /// Push a scope that starts the body of a top-level function call.
+    pub fn push_frame_scope(&mut self) {
+        self.frame_starts.push(self.scopes.len());
+        self.push_scope();
+    }
+
     /// Pop the top scope off the stack (O(1))
     pub fn pop_scope(&mut self) {
         if self.scopes.len() > 1 {
             self.scopes.pop();
+            if self.frame_starts.last() == Some(&self.scopes.len()) {
+                self.frame_starts.pop();
+            }
         }
     }
 
@@ -52,6 +66,22 @@ impl Environment {
             }
         }
         None
+    }
+
+    /// True when `name` is bound in a local scope of the code running now:
+    /// not the global scope (top-level functions, imports) and not a scope
+    /// of a caller below the innermost top-level function frame.
+    pub fn is_local(&self, name: &str) -> bool {
+        let floor = self.frame_starts.last().copied().unwrap_or(1).max(1);
+        for (depth, scope) in self.scopes.iter().enumerate().rev() {
+            if depth < floor {
+                return false;
+            }
+            if scope.contains_key(name) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Update a mutable variable, searching from top scope to bottom

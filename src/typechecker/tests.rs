@@ -1564,7 +1564,7 @@ fn extract_interpreter_builtins(src: &str) -> Vec<String> {
             found_marker = true;
             continue;
         }
-        if found_marker && !in_call_dispatch && trimmed.contains("match name.as_str()") {
+        if found_marker && !in_call_dispatch && trimmed.contains("match builtin_name") {
             in_call_dispatch = true;
             continue;
         }
@@ -1589,4 +1589,79 @@ fn extract_interpreter_builtins(src: &str) -> Vec<String> {
         }
     }
     names
+}
+
+// A local binding shadows a builtin function of the same name.
+
+#[test]
+fn test_let_shadows_builtin_round() {
+    let source = r#"
+module example
+
+fn main() -> Int {
+  let mut round = 0
+  while round < 3 {
+    round = round + 1
+  }
+  round
+}
+"#;
+    let diags = check_module_all_diags(source);
+    assert!(
+        diags.diagnostics().is_empty(),
+        "expected no diagnostics, got {:?}",
+        diags.diagnostics()
+    );
+}
+
+#[test]
+fn test_params_and_lambdas_shadow_builtins() {
+    let source = r#"
+module example
+
+fn twice(max: Int) -> Int {
+  max * 2
+}
+
+fn main() -> Int {
+  let abs = fn(min: Int) -> Int { min + 1 }
+  let len = 1
+  twice(abs(2)) + match Some(4) {
+    Some(sqrt) => sqrt
+    None => 0
+  } + len
+}
+"#;
+    let diags = check_module_all_diags(source);
+    assert!(
+        diags.diagnostics().is_empty(),
+        "expected no diagnostics, got {:?}",
+        diags.diagnostics()
+    );
+}
+
+#[test]
+fn test_shadowed_builtin_call_uses_local_type() {
+    // Calling a local Int named like a builtin is a type error, not a builtin call.
+    let source = r#"
+module example
+
+fn main() -> Float {
+  let round = 2
+  round(1.5)
+}
+"#;
+    assert!(check_module(source).is_err());
+}
+
+#[test]
+fn test_builtin_still_works_without_shadowing() {
+    let source = r#"
+module example
+
+fn main() -> Float {
+  round(1.5)
+}
+"#;
+    assert!(check_module(source).is_ok());
 }

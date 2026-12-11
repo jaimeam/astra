@@ -41,6 +41,13 @@ type mismatch on the paths the checker types. See
 
 ### Fixed
 
+- A local binding named like a built-in function (`let mut round = 0`, a
+  parameter `max`, a lambda bound to `abs`) lost to the built-in: the checker
+  typed `round` as the built-in function (`E1001 Cannot compare (_) -> Float
+  with Int`, plus a bogus unused-variable warning) and calls like `abs(x)` ran
+  the built-in. Locals now shadow built-ins in the checker and the
+  interpreter. Top-level functions with a built-in's name still do not, and a
+  caller's locals do not leak into the functions it calls.
 - In expression position (match arms, `let x = { ... }`), a block whose only
   statement is an assignment, written over several lines (`{` newline
   `n = n + v` newline `}`), parsed as a one-field record literal, so the

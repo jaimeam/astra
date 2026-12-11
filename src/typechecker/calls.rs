@@ -9,6 +9,14 @@ use super::{format_type, Type, TypeChecker, TypeEnv};
 use crate::diagnostics::{error_codes, Diagnostic, Note, Span};
 use crate::parser::ast::*;
 
+/// True when `name` is a local binding (let, parameter, pattern, lambda
+/// parameter) and so shadows a builtin function of the same name. Top-level
+/// functions are registered as function definitions and do not shadow
+/// builtins.
+fn shadows_builtin(name: &str, env: &TypeEnv) -> bool {
+    env.lookup(name).is_some() && env.lookup_fn(name).is_none()
+}
+
 impl TypeChecker {
     pub(crate) fn check_ident(&mut self, name: &str, span: &Span, env: &TypeEnv) -> Type {
         let local = env.lookup(name).cloned();
@@ -41,7 +49,7 @@ impl TypeChecker {
         if local.is_none() && (BUILTIN_EFFECTS.contains(&name) || name == "Map" || name == "Set") {
             return self.fresh();
         }
-        if BUILTIN_FUNCTIONS.contains(&name) {
+        if BUILTIN_FUNCTIONS.contains(&name) && !shadows_builtin(name, env) {
             return match self.simple_builtin_sig(name) {
                 Some(sig) => sig_to_fn(sig),
                 None => self.fresh(),
@@ -89,7 +97,7 @@ impl TypeChecker {
         effects: &mut HashSet<String>,
     ) -> Type {
         if let Expr::Ident { name, .. } = func {
-            if BUILTIN_FUNCTIONS.contains(&name.as_str()) {
+            if BUILTIN_FUNCTIONS.contains(&name.as_str()) && !shadows_builtin(name, env) {
                 return self.check_builtin_call(name, args, span, env, effects);
             }
             // Generic function: instantiate and check trait bounds.

@@ -4461,3 +4461,55 @@ fn main() -> Int {
     let result = parse_and_eval(source).unwrap();
     assert!(matches!(result, Value::Int(9)), "{:?}", result);
 }
+
+#[test]
+fn test_local_lambda_shadows_builtin_in_calls() {
+    let source = r#"
+module example
+
+fn main() -> Int {
+  let abs = fn(x: Int) -> Int { x + 100 }
+  let mut round = 0
+  while round < 3 {
+    round = round + 1
+  }
+  abs(-1) + round
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Int(102)), "got {:?}", result);
+}
+
+#[test]
+fn test_builtin_call_without_shadowing() {
+    let source = r#"
+module example
+
+fn main() -> Int {
+  abs(-1)
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Int(1)), "got {:?}", result);
+}
+
+#[test]
+fn test_caller_local_does_not_shadow_builtin_in_callee() {
+    // Top-level functions run on the caller's scope stack; a caller's local
+    // named like a builtin must not change what the callee calls.
+    let source = r#"
+module example
+
+fn helper(a: Int) -> Int {
+  let pick = fn(b: Int) -> Int { max(b, 10) }
+  max(a, 10) + pick(a)
+}
+
+fn main() -> Int {
+  let max = 5
+  helper(3) + max
+}
+"#;
+    let result = parse_and_eval(source).unwrap();
+    assert!(matches!(result, Value::Int(25)), "got {:?}", result);
+}

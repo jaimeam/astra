@@ -34,6 +34,13 @@ in, invariant, let, match, module, mut, not, or, property, public,
 requires, return, test, then, trait, true, type, using, while
 ```
 
+Built-in function names (`round`, `max`, `len`, ...) are not reserved. A local
+binding (a `let`, a function or lambda parameter, a pattern variable) shadows a
+built-in function of the same name inside its scope, so `let mut round = 0`
+makes `round` an `Int` there. A top-level function with a built-in's name does
+not shadow it: calls still go to the built-in. A caller's locals never affect
+the names inside the functions it calls.
+
 ### 1.4 Literals
 
 ```

@@ -213,10 +213,16 @@ impl Interpreter {
             Expr::Call {
                 func, args, span, ..
             } => {
-                // Check for builtin functions first
+                // Check for builtin functions first, unless a local binding
+                // of the same name shadows the builtin.
                 if let Expr::Ident { name, .. } = func.as_ref() {
                     let call_span = span.clone();
-                    match name.as_str() {
+                    let builtin_name = if self.is_local_binding(name) {
+                        ""
+                    } else {
+                        name.as_str()
+                    };
+                    match builtin_name {
                         "assert" => {
                             if args.is_empty() || args.len() > 2 {
                                 return Err(RuntimeError::arity_mismatch(1, args.len())
@@ -1405,8 +1411,15 @@ impl Interpreter {
                         None
                     };
 
-                    // Push a new scope for params and local bindings
-                    self.env.push_scope();
+                    // Push a new scope for params and local bindings. A
+                    // top-level function runs on the caller's stack, so its
+                    // scope starts a frame (callers' locals do not shadow
+                    // builtins inside it).
+                    if uses_closure_env {
+                        self.env.push_scope();
+                    } else {
+                        self.env.push_frame_scope();
+                    }
 
                     // For named closures, define self in the call env to enable recursion
                     if let Some(ref fn_name_str) = name {
@@ -1544,7 +1557,11 @@ impl Interpreter {
                     } else {
                         None
                     };
-                    self.env.push_scope();
+                    if uses_closure_env {
+                        self.env.push_scope();
+                    } else {
+                        self.env.push_frame_scope();
+                    }
                     for (param, arg) in params.iter().zip(current_args.iter()) {
                         self.env.define(param.clone(), arg.clone());
                     }
@@ -1592,6 +1609,13 @@ impl Interpreter {
             Some(expr) => Self::expr_has_tail_call(expr, fn_name),
             None => false,
         }
+    }
+
+    /// True when `name` is bound by a let, parameter, pattern or lambda
+    /// parameter (anything above the global scope, where top-level functions
+    /// live), so it shadows a builtin function of the same name in calls.
+    fn is_local_binding(&self, name: &str) -> bool {
+        self.env.is_local(name)
     }
 
     /// P6.4: Check if an expression contains a self-recursive tail call
